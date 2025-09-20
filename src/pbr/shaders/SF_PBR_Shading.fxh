@@ -727,18 +727,24 @@ void ApplyPunctualLight(in    SurfaceShadingInfo     Shading,
 #if USE_IBL
 void ApplyIBL(in SurfaceShadingInfo Shading,
               in float              PrefilteredCubeLastMip,
+              in float              EnvBlend,
               in Texture2D          PreintegratedGGX,
               in SamplerState       PreintegratedGGX_sampler,
               in TextureCube        IrradianceMap,
               in SamplerState       IrradianceMap_sampler,
               in TextureCube        PrefilteredEnvMap,
               in SamplerState       PrefilteredEnvMap_sampler,
+              in TextureCube        IrradianceMapAlt,
+              in SamplerState       IrradianceMapAlt_sampler,
+              in TextureCube        PrefilteredEnvMapAlt,
+              in SamplerState       PrefilteredEnvMapAlt_sampler,
 #   if ENABLE_SHEEN
               in Texture2D    PreintegratedCharlie,
               in SamplerState PreintegratedCharlie_sampler,
 #   endif
               inout SurfaceLightingInfo SrfLighting)
 {
+    float envBlend = saturate(EnvBlend);
     {
         IBLSamplingInfo IBLInfo = GetIBLSamplingInfo(
             Shading.BaseLayer.Srf, PreintegratedGGX, PreintegratedGGX_sampler,
@@ -747,8 +753,9 @@ void ApplyIBL(in SurfaceShadingInfo Shading,
 #           endif
             Shading.BaseLayer.Normal, Shading.View);
 
-        SrfLighting.Base.DiffuseIBL =
-            GetLambertianIBL(Shading.BaseLayer.Srf, IBLInfo, IrradianceMap, IrradianceMap_sampler);
+        float3 DiffuseDay   = GetLambertianIBL(Shading.BaseLayer.Srf, IBLInfo, IrradianceMap,     IrradianceMap_sampler);
+        float3 DiffuseNight = GetLambertianIBL(Shading.BaseLayer.Srf, IBLInfo, IrradianceMapAlt,  IrradianceMapAlt_sampler);
+        SrfLighting.Base.DiffuseIBL = lerp(DiffuseNight, DiffuseDay, envBlend);
 #       if ENABLE_TRANSMISSION
         {
             SrfLighting.Base.DiffuseIBL *= 1.0 - Shading.Transmission;
@@ -770,16 +777,20 @@ void ApplyIBL(in SurfaceShadingInfo Shading,
         }
 #       endif
 
-        SrfLighting.Base.SpecularIBL =
-            GetSpecularIBL_GGX(Shading.BaseLayer.Srf, IBLInfo, PrefilteredEnvMap, PrefilteredEnvMap_sampler, PrefilteredCubeLastMip);
+        float3 SpecDay   = GetSpecularIBL_GGX(Shading.BaseLayer.Srf, IBLInfo, PrefilteredEnvMap,    PrefilteredEnvMap_sampler,    PrefilteredCubeLastMip);
+        float3 SpecNight = GetSpecularIBL_GGX(Shading.BaseLayer.Srf, IBLInfo, PrefilteredEnvMapAlt, PrefilteredEnvMapAlt_sampler, PrefilteredCubeLastMip);
+        SrfLighting.Base.SpecularIBL = lerp(SpecNight, SpecDay, envBlend);
     }
 #   if ENABLE_SHEEN
     {
         // NOTE: to be accurate, we need to use another environment map here prefiltered with the Charlie BRDF.
-        SrfLighting.Sheen.SpecularIBL =
-             GetSpecularIBL_Charlie(Shading.Sheen.Color, Shading.Sheen.Roughness, Shading.BaseLayer.Normal, Shading.View, PrefilteredCubeLastMip,
-                            PreintegratedCharlie, PreintegratedCharlie_sampler,
-                            PrefilteredEnvMap,    PrefilteredEnvMap_sampler);
+        float3 SheenDay = GetSpecularIBL_Charlie(Shading.Sheen.Color, Shading.Sheen.Roughness, Shading.BaseLayer.Normal, Shading.View, PrefilteredCubeLastMip,
+                           PreintegratedCharlie, PreintegratedCharlie_sampler,
+                           PrefilteredEnvMap,    PrefilteredEnvMap_sampler);
+        float3 SheenNight = GetSpecularIBL_Charlie(Shading.Sheen.Color, Shading.Sheen.Roughness, Shading.BaseLayer.Normal, Shading.View, PrefilteredCubeLastMip,
+                             PreintegratedCharlie, PreintegratedCharlie_sampler,
+                             PrefilteredEnvMapAlt, PrefilteredEnvMapAlt_sampler);
+        SrfLighting.Sheen.SpecularIBL = lerp(SheenNight, SheenDay, envBlend);
     }
 #   endif
 
@@ -789,8 +800,9 @@ void ApplyIBL(in SurfaceShadingInfo Shading,
             Shading.Clearcoat.Srf, PreintegratedGGX, PreintegratedGGX_sampler,
             Shading.Clearcoat.Normal, Shading.View);
 
-        SrfLighting.Clearcoat.SpecularIBL =
-            GetSpecularIBL_GGX(Shading.Clearcoat.Srf, IBLInfo, PrefilteredEnvMap, PrefilteredEnvMap_sampler, PrefilteredCubeLastMip);
+        float3 ClearDay   = GetSpecularIBL_GGX(Shading.Clearcoat.Srf, IBLInfo, PrefilteredEnvMap,    PrefilteredEnvMap_sampler,    PrefilteredCubeLastMip);
+        float3 ClearNight = GetSpecularIBL_GGX(Shading.Clearcoat.Srf, IBLInfo, PrefilteredEnvMapAlt, PrefilteredEnvMapAlt_sampler, PrefilteredCubeLastMip);
+        SrfLighting.Clearcoat.SpecularIBL = lerp(ClearNight, ClearDay, envBlend);
     }
 #   endif
 }

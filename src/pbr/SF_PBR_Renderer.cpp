@@ -320,6 +320,35 @@ SF_PBR_Renderer::SF_PBR_Renderer(IRenderDevice*     pDevice,
             m_pPrefilteredEnvMapSRV = PrefilteredEnvMapTex->GetDefaultView(TEXTURE_VIEW_SHADER_RESOURCE);
             VERIFY_EXPR(m_pPrefilteredEnvMapSRV);
         }
+
+        // Allocate alternate targets for secondary environment (e.g., night)
+        {
+            TextureDesc TexDescAlt = TexDesc;
+            TexDescAlt.Name      = "Irradiance cube map ALT for PBR renderer";
+            TexDescAlt.Width     = IrradianceCubeDim;
+            TexDescAlt.Height    = IrradianceCubeDim;
+            TexDescAlt.Format    = IrradianceCubeFmt;
+            TexDescAlt.MipLevels = 1;
+            auto IrradainceCubeTexAlt = m_Device.CreateTexture(TexDescAlt);
+            VERIFY_EXPR(IrradainceCubeTexAlt);
+            ClearCubemap(pCtx, IrradainceCubeTexAlt);
+            m_pIrradianceCubeSRV_Alt = IrradainceCubeTexAlt->GetDefaultView(TEXTURE_VIEW_SHADER_RESOURCE);
+            VERIFY_EXPR(m_pIrradianceCubeSRV_Alt);
+        }
+
+        {
+            TextureDesc TexDescAlt = TexDesc;
+            TexDescAlt.Name      = "Prefiltered environment map ALT for PBR renderer";
+            TexDescAlt.Width     = PrefilteredEnvMapDim;
+            TexDescAlt.Height    = PrefilteredEnvMapDim;
+            TexDescAlt.Format    = PrefilteredEnvMapFmt;
+            TexDescAlt.MipLevels = 0;
+            auto PrefilteredEnvMapTexAlt = m_Device.CreateTexture(TexDescAlt);
+            VERIFY_EXPR(PrefilteredEnvMapTexAlt);
+            ClearCubemap(pCtx, PrefilteredEnvMapTexAlt);
+            m_pPrefilteredEnvMapSRV_Alt = PrefilteredEnvMapTexAlt->GetDefaultView(TEXTURE_VIEW_SHADER_RESOURCE);
+            VERIFY_EXPR(m_pPrefilteredEnvMapSRV_Alt);
+        }
     }
 
     if (m_Settings.CreateDefaultTextures)
@@ -655,7 +684,8 @@ void SF_PBR_Renderer::PrecomputeCubemaps(IDeviceContext* pCtx,
                                       ITextureView*   pEnvironmentMap,
                                       Uint32          NumDiffuseSamples,
                                       Uint32          NumSpecularSamples,
-                                      bool            OptimizeSamples)
+                                      bool            OptimizeSamples,
+                                      bool            UseAltTargets)
 {
     if (!m_Settings.EnableIBL)
     {
@@ -708,7 +738,7 @@ void SF_PBR_Renderer::PrecomputeCubemaps(IDeviceContext* pCtx,
         .Add("ENV_MAP_TYPE_SPHERE", static_cast<int>(IBL_PSOKey::ENV_MAP_TYPE_SPHERE))
         .Add("ENV_MAP_TYPE", static_cast<int>(EnvMapType));
 
-    auto& PrecomputeIrradianceCubeTech = m_IBL_PSOCache[IBL_PSOKey{IBL_PSOKey::PSO_TYPE_IRRADIANCE_CUBE, EnvMapType, FeatureFlags, m_pIrradianceCubeSRV->GetDesc().Format}];
+    auto& PrecomputeIrradianceCubeTech = m_IBL_PSOCache[IBL_PSOKey{IBL_PSOKey::PSO_TYPE_IRRADIANCE_CUBE, EnvMapType, FeatureFlags, (UseAltTargets && m_pIrradianceCubeSRV_Alt ? m_pIrradianceCubeSRV_Alt : m_pIrradianceCubeSRV)->GetDesc().Format}];
     if (!PrecomputeIrradianceCubeTech.IsInitialized())
     {
         ShaderCreateInfo ShaderCI;
@@ -745,7 +775,7 @@ void SF_PBR_Renderer::PrecomputeCubemaps(IDeviceContext* pCtx,
         PSODesc.PipelineType = PIPELINE_TYPE_GRAPHICS;
 
         GraphicsPipeline.NumRenderTargets             = 1;
-        GraphicsPipeline.RTVFormats[0]                = m_pIrradianceCubeSRV->GetDesc().Format;
+        GraphicsPipeline.RTVFormats[0]                = (UseAltTargets && m_pIrradianceCubeSRV_Alt ? m_pIrradianceCubeSRV_Alt : m_pIrradianceCubeSRV)->GetDesc().Format;
         GraphicsPipeline.PrimitiveTopology            = PRIMITIVE_TOPOLOGY_TRIANGLE_STRIP;
         GraphicsPipeline.RasterizerDesc.CullMode      = CULL_MODE_NONE;
         GraphicsPipeline.DepthStencilDesc.DepthEnable = False;
@@ -766,7 +796,7 @@ void SF_PBR_Renderer::PrecomputeCubemaps(IDeviceContext* pCtx,
         PrecomputeIrradianceCubeTech.PSO->CreateShaderResourceBinding(&PrecomputeIrradianceCubeTech.SRB, true);
     }
 
-    auto& PrefilterEnvMapTech = m_IBL_PSOCache[IBL_PSOKey{IBL_PSOKey::PSO_TYPE_PREFILTERED_ENV_MAP, EnvMapType, FeatureFlags, m_pPrefilteredEnvMapSRV->GetDesc().Format}];
+    auto& PrefilterEnvMapTech = m_IBL_PSOCache[IBL_PSOKey{IBL_PSOKey::PSO_TYPE_PREFILTERED_ENV_MAP, EnvMapType, FeatureFlags, (UseAltTargets && m_pPrefilteredEnvMapSRV_Alt ? m_pPrefilteredEnvMapSRV_Alt : m_pPrefilteredEnvMapSRV)->GetDesc().Format}];
     if (!PrefilterEnvMapTech.IsInitialized())
     {
         ShaderCreateInfo ShaderCI;
@@ -802,7 +832,7 @@ void SF_PBR_Renderer::PrecomputeCubemaps(IDeviceContext* pCtx,
         PSODesc.PipelineType = PIPELINE_TYPE_GRAPHICS;
 
         GraphicsPipeline.NumRenderTargets             = 1;
-        GraphicsPipeline.RTVFormats[0]                = m_pPrefilteredEnvMapSRV->GetDesc().Format;
+        GraphicsPipeline.RTVFormats[0]                = (UseAltTargets && m_pPrefilteredEnvMapSRV_Alt ? m_pPrefilteredEnvMapSRV_Alt : m_pPrefilteredEnvMapSRV)->GetDesc().Format;
         GraphicsPipeline.PrimitiveTopology            = PRIMITIVE_TOPOLOGY_TRIANGLE_STRIP;
         GraphicsPipeline.RasterizerDesc.CullMode      = CULL_MODE_NONE;
         GraphicsPipeline.DepthStencilDesc.DepthEnable = False;
@@ -838,7 +868,7 @@ void SF_PBR_Renderer::PrecomputeCubemaps(IDeviceContext* pCtx,
     pCtx->SetPipelineState(PrecomputeIrradianceCubeTech.PSO);
     PrecomputeIrradianceCubeTech.SRB->GetVariableByName(SHADER_TYPE_PIXEL, "g_EnvironmentMap")->Set(pEnvironmentMap);
     pCtx->CommitShaderResources(PrecomputeIrradianceCubeTech.SRB, RESOURCE_STATE_TRANSITION_MODE_TRANSITION);
-    auto* pIrradianceCube = m_pIrradianceCubeSRV->GetTexture();
+    auto* pIrradianceCube = (UseAltTargets && m_pIrradianceCubeSRV_Alt ? m_pIrradianceCubeSRV_Alt : m_pIrradianceCubeSRV)->GetTexture();
     ProcessCubemapFaces(pCtx, pIrradianceCube, [&](ITextureView* pRTV, Uint32 mip, Uint32 face) {
         VERIFY_EXPR(mip == 0);
         {
@@ -859,7 +889,7 @@ void SF_PBR_Renderer::PrecomputeCubemaps(IDeviceContext* pCtx,
     pCtx->SetPipelineState(PrefilterEnvMapTech.PSO);
     PrefilterEnvMapTech.SRB->GetVariableByName(SHADER_TYPE_PIXEL, "g_EnvironmentMap")->Set(pEnvironmentMap);
     pCtx->CommitShaderResources(PrefilterEnvMapTech.SRB, RESOURCE_STATE_TRANSITION_MODE_TRANSITION);
-    auto* pPrefilteredEnvMap = m_pPrefilteredEnvMapSRV->GetTexture();
+    auto* pPrefilteredEnvMap = (UseAltTargets && m_pPrefilteredEnvMapSRV_Alt ? m_pPrefilteredEnvMapSRV_Alt : m_pPrefilteredEnvMapSRV)->GetTexture();
     ProcessCubemapFaces(pCtx, pPrefilteredEnvMap, [&](ITextureView* pRTV, Uint32 mip, Uint32 face) {
         {
             MapHelper<PrecomputeEnvMapAttribs> Attribs{pCtx, m_PrecomputeEnvMapAttribsCB, MAP_WRITE, MAP_FLAG_DISCARD};
@@ -882,8 +912,8 @@ void SF_PBR_Renderer::PrecomputeCubemaps(IDeviceContext* pCtx,
     // clang-format off
     StateTransitionDesc Barriers[] = 
     {
-        {m_pPrefilteredEnvMapSRV->GetTexture(), RESOURCE_STATE_UNKNOWN, RESOURCE_STATE_SHADER_RESOURCE, STATE_TRANSITION_FLAG_UPDATE_STATE},
-        {m_pIrradianceCubeSRV->GetTexture(),    RESOURCE_STATE_UNKNOWN, RESOURCE_STATE_SHADER_RESOURCE, STATE_TRANSITION_FLAG_UPDATE_STATE}
+        {(UseAltTargets && m_pPrefilteredEnvMapSRV_Alt ? m_pPrefilteredEnvMapSRV_Alt : m_pPrefilteredEnvMapSRV)->GetTexture(), RESOURCE_STATE_UNKNOWN, RESOURCE_STATE_SHADER_RESOURCE, STATE_TRANSITION_FLAG_UPDATE_STATE},
+        {(UseAltTargets && m_pIrradianceCubeSRV_Alt ? m_pIrradianceCubeSRV_Alt : m_pIrradianceCubeSRV)->GetTexture(),    RESOURCE_STATE_UNKNOWN, RESOURCE_STATE_SHADER_RESOURCE, STATE_TRANSITION_FLAG_UPDATE_STATE}
     };
     // clang-format on
     pCtx->TransitionResourceStates(_countof(Barriers), Barriers);
@@ -934,6 +964,12 @@ void SF_PBR_Renderer::InitCommonSRBVars(IShaderResourceBinding* pSRB,
 
         if (auto* pPrefilteredEnvMap = pSRB->GetVariableByName(SHADER_TYPE_PIXEL, "g_PrefilteredEnvMap"))
             pPrefilteredEnvMap->Set(m_pPrefilteredEnvMapSRV);
+
+        if (auto* pIrradianceMapAltVar = pSRB->GetVariableByName(SHADER_TYPE_PIXEL, "g_IrradianceMapAlt"))
+            pIrradianceMapAltVar->Set(m_pIrradianceCubeSRV_Alt ? m_pIrradianceCubeSRV_Alt : m_pIrradianceCubeSRV);
+
+        if (auto* pPrefilteredEnvMapAltVar = pSRB->GetVariableByName(SHADER_TYPE_PIXEL, "g_PrefilteredEnvMapAlt"))
+            pPrefilteredEnvMapAltVar->Set(m_pPrefilteredEnvMapSRV_Alt ? m_pPrefilteredEnvMapSRV_Alt : m_pPrefilteredEnvMapSRV);
     }
 
     if (m_Settings.EnableShadows && pShadowMap != nullptr)
@@ -1188,6 +1224,8 @@ void SF_PBR_Renderer::CreateSignature()
         AddTextureAndSampler("g_PreintegratedGGX", Sam_LinearClamp, "g_LinearClampSampler", SHADER_RESOURCE_VARIABLE_TYPE_STATIC);
         AddTextureAndSampler("g_IrradianceMap", Sam_LinearClamp, "g_LinearClampSampler", SHADER_RESOURCE_VARIABLE_TYPE_MUTABLE, WGPUCubeMap);
         AddTextureAndSampler("g_PrefilteredEnvMap", Sam_LinearClamp, "g_LinearClampSampler", SHADER_RESOURCE_VARIABLE_TYPE_MUTABLE, WGPUCubeMap);
+        AddTextureAndSampler("g_IrradianceMapAlt", Sam_LinearClamp, "g_LinearClampSampler", SHADER_RESOURCE_VARIABLE_TYPE_MUTABLE, WGPUCubeMap);
+        AddTextureAndSampler("g_PrefilteredEnvMapAlt", Sam_LinearClamp, "g_LinearClampSampler", SHADER_RESOURCE_VARIABLE_TYPE_MUTABLE, WGPUCubeMap);
 
         if (m_Settings.EnableSheen)
         {

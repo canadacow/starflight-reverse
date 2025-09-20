@@ -759,7 +759,6 @@ static SunBehaviorFn DefaultSunBehavior = [](const float4x4& lightGlobalTransfor
 void RenderSFModel(VulkanContext::frame_id_t inFlightIndex, SFModel& model, const SunBehaviorFn& sunBehavior = DefaultSunBehavior);
 
 /*
-
 void GLTF_PBR_Renderer::InitMaterialSRB(GLTF::Model&            Model,
                                         GLTF::Material&         Material,
                                         IBuffer*                pFrameAttribs,
@@ -3460,6 +3459,31 @@ static void LoadEnvironmentMap(const char* Path, SFModel& model, bool blowUp)
     s_gc.m_pImmediateContext->Flush();
 }
 
+static void LoadEnvironmentMapAlt(const char* Path, SFModel& model)
+{
+
+    RefCntAutoPtr<ITexture> pEnvironmentMap;
+
+    TextureLoadInfo tli = {};
+    tli.Name = "Environment map (Alt)";
+    tli.Usage = USAGE_DEFAULT;
+    tli.BindFlags = BIND_SHADER_RESOURCE;
+
+    CreateTextureFromFile(Path, tli, s_gc.m_pDevice, &pEnvironmentMap);
+    VERIFY_EXPR(pEnvironmentMap);
+
+    s_gc.pbrRenderer->PrecomputeCubemaps(s_gc.m_pImmediateContext, pEnvironmentMap->GetDefaultView(TEXTURE_VIEW_SHADER_RESOURCE), 8192, 1024, true, true);
+
+    StateTransitionDesc Barriers[] = {
+        {pEnvironmentMap, RESOURCE_STATE_UNKNOWN, RESOURCE_STATE_SHADER_RESOURCE, STATE_TRANSITION_FLAG_UPDATE_STATE},
+    };
+    s_gc.m_pImmediateContext->TransitionResourceStates(_countof(Barriers), Barriers);
+
+    model.envAlt = pEnvironmentMap->GetDefaultView(TEXTURE_VIEW_SHADER_RESOURCE);
+
+    s_gc.m_pImmediateContext->Flush();
+}
+
 static SF_PBR_Renderer::CreateInfo::PSMainSourceInfo GetPbrPSMainSource(SF_PBR_Renderer::PSO_FLAGS PSOFlags)
 {
     SF_PBR_Renderer::CreateInfo::PSMainSourceInfo PSMainInfo;
@@ -3674,6 +3698,9 @@ static void InitPBRRenderer(ITextureView* shadowMap)
     }
     else if (frameSync.demoMode == 2)
     {
+        //LoadEnvironmentMap("\\assets\\DaySkyHDRI058B_1K-HDR.hdr", s_gc.terrain, false);
+        LoadEnvironmentMap("\\assets\\NightSkyHDRI016B_1K-HDR.hdr", s_gc.terrain, false);
+        LoadEnvironmentMapAlt("\\assets\\DaySkyHDRI058B_1K-HDR.hdr", s_gc.terrain);
         s_gc.terrain.bindings = s_gc.pbrRenderer->CreateResourceBindings(*s_gc.terrain.model, 
                                                                           s_gc.frameAttribsCB, 
                                                                           shadowMap, 
@@ -3701,11 +3728,6 @@ static void InitPBRRenderer(ITextureView* shadowMap)
     if (frameSync.demoMode == 1)
     {
         LoadEnvironmentMap("\\assets\\starfield.ktx", s_gc.planet, false);
-    }
-    else if(frameSync.demoMode == 2)
-    {
-        LoadEnvironmentMap("\\assets\\DaySkyHDRI058B_1K-HDR.hdr", s_gc.terrain, false);
-        //LoadEnvironmentMap("\\assets\\NightSkyHDRI016B_1K-HDR.hdr", s_gc.terrain, false);
     }
     else if (frameSync.demoMode == 3)
     {
@@ -7840,6 +7862,15 @@ void RenderSFModel(VulkanContext::frame_id_t inFlightIndex, SFModel& model, cons
     Renderer.MiddleGray = m_ShaderAttribs.MiddleGray;
     Renderer.WhitePoint = m_ShaderAttribs.WhitePoint;
     Renderer.IBLScale = float4{ m_ShaderAttribs.IBLScale };
+    // Compute env blend from current sun direction if available (y up). 1 = day (above), 0 = night (below).
+    // Use previous computed light direction if we have one; otherwise default to 1.
+    float envBlend = 1.0f;
+    if (LightCount > 0)
+    {
+        float sunY = LightAttrs.f4Direction.y;
+        envBlend = (std::max)(0.0f, (std::min)(1.0f, (sunY + 1.0f) * 0.5f));
+    }
+    Renderer.IBLScale.w = envBlend;
     Renderer.HighlightColor = m_ShaderAttribs.HighlightColor;
     Renderer.UnshadedColor = m_ShaderAttribs.WireframeColor;
     Renderer.PointSize = 1;

@@ -444,6 +444,8 @@ public:
     IRenderDevice* GetDevice() const               { return m_Device; }
     ITextureView* GetIrradianceCubeSRV() const     { return m_pIrradianceCubeSRV; }
     ITextureView* GetPrefilteredEnvMapSRV() const  { return m_pPrefilteredEnvMapSRV; }
+    ITextureView* GetIrradianceCubeSRV_Alt() const { return m_pIrradianceCubeSRV_Alt; }
+    ITextureView* GetPrefilteredEnvMapSRV_Alt() const { return m_pPrefilteredEnvMapSRV_Alt; }
     ITextureView* GetPreintegratedGGX_SRV() const  { return m_pPreintegratedGGX_SRV; }
     ITextureView* GetWhiteTexSRV() const           { return m_pWhiteTexSRV; }
     ITextureView* GetBlackTexSRV() const           { return m_pBlackTexSRV; }
@@ -462,7 +464,8 @@ public:
                             ITextureView*   pEnvironmentMap,
                             Uint32          NumDiffuseSamples  = 0,
                             Uint32          NumSpecularSamples = 0,
-                            bool            OptimizeSamples    = true);
+                            bool            OptimizeSamples    = true,
+                            bool            UseAltTargets      = false);
 
     void CreateResourceBinding(IShaderResourceBinding** ppSRB, Uint32 Idx = 0) const;
 
@@ -910,6 +913,8 @@ protected:
 
     RefCntAutoPtr<ITextureView> m_pIrradianceCubeSRV;
     RefCntAutoPtr<ITextureView> m_pPrefilteredEnvMapSRV;
+    RefCntAutoPtr<ITextureView> m_pIrradianceCubeSRV_Alt;
+    RefCntAutoPtr<ITextureView> m_pPrefilteredEnvMapSRV_Alt;
 
     IBL_PipelineStateObjectCache m_IBL_PSOCache;
 

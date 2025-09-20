@@ -98,9 +98,7 @@ HSOutput main(InputPatch<VSOutput, 3> patch,
     output.PrevClipPos = patch[pointID].PrevClipPos;
 #endif
 
-#ifdef USE_HEIGHTMAP
-    output.Height = patch[pointID].Height;
-#endif
+// Height is computed in domain shader from heightmap; no need to pass through here
 
 #if USE_TERRAINING
     output.UV2 = patch[pointID].UV2;

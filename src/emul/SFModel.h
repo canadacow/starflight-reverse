@@ -29,6 +29,7 @@ struct SFModel
     float                                scale = 1.f;
     float4x4                             scaleAndTransform;
     RefCntAutoPtr<ITextureView> env;
+    RefCntAutoPtr<ITextureView> envAlt;
     const SF_GLTF::Node* camera;
     std::vector<const SF_GLTF::Node*> lights;
 
