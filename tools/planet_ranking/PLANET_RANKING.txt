@@ -1,0 +1,83 @@
+planets with terrain data: 811/811
+
+===== TOP 20 MINERAL-YIELD (most rugged minable surface) =====
+      sys orb cls land%    rug  seed
+   98,82   6   M   63%   42.3  0x14af
+   83,67   4   F   75%   40.8  0x40c8
+  144,44   1   M   49%   40.7  0x01c5
+   65,99   1   F   23%   40.5  0x3d4b
+   83,169  7   F   18%   40.3  0x352d
+  174,200  1   G   23%   40.2  0x25d7
+   88,38   2   F   28%   40.0  0x418d
+  128,183  4   M   76%   39.8  0x28f9
+   88,86   3   K   89%   39.5  0x3f01
+  158,95   6   K   66%   39.3  0x2f87
+   66,102  4   G   79%   39.2  0x3d7f
+   14,5    1   M   80%   39.1  0x4769
+  160,44   3   F   51%   39.0  0x247e
+  179,195  2   F   28%   38.9  0x2660
+   48,30   3   F   34%   38.8  0x461b
+  125,189  4   F   94%   38.7  0x289c
+   58,124  7   F   30%   38.6  0x39e1
+  174,200  3   G   85%   38.4  0x25c1
+   45,151  1   K   12%   38.3  0x37ef
+   56,124  4   O   62%   38.3  0x3a4c
+
+===== BOTTOM 10 (gas/ocean -> nothing to mine) =====
+   11,112  6   B    0%    4.2  0x3bf4
+   15,214  5   M    1%    4.0  0x33ab
+  121,158  5   G    0%    4.0  0x2a78
+  157,98   3   M    0%    3.9  0x2f53
+  192,44   5   F    1%    3.9  0x1ee0
+   14,5    2   M    1%    3.8  0x475e
+  144,44   7   M    0%    3.8  0x1c99
+  104,71   3   M    0%    3.6  0x4060
+  131,146  6   K    0%    3.6  0x2c47
+   11,112  2   B    0%    3.5  0x3c16
+
+
+===== 43 HAND-AUTHORED WORLDS (species 18-60) =====
+      sys orb cls type       surf   mass min col ruin  role
+  215,86   3   G EARTH      liquid  100  13 105 yes  EARTH/Sol
+  145,107  4   F earth-like liquid  100 166  95      
+   81,98   1   M earth-like liquid  109 153  95 yes  Focusing Stone/Harrison
+  144,44   1   M earth-like liquid   99 130  95      
+   52,56   1   M earth-like liquid  100 128  95      
+  180,124  3   G earth-like liquid   95 102  95 yes  Rod Device
+  177,11   3   K earth-like liquid   95  50  95      
+    7,118  7   B small      liquid   85 255  75      
+   68,66   1   M small      liquid   76 204  75 yes  Shimmering Ball
+  148,63   4   G small      liquid   72  85  75      Elan(Elowan)
+  149,133  5   F small      liquid   89  70  75      
+  129,33   2   K small      liquid   60  64  75 yes  Thoss(Thrynn)
+   56,144  3   M earth-like frozen   94  45  75      Crystal Pearl
+  125,100  3   G earth-like rock    108 100  73 yes  
+  238,189  6   A earth-like rock     90  77  73 yes  Black Egg
+  118,146  5   F earth-like rock    105  51  73      Dodecahedron
+  132,165  1   M large      liquid  125 185  70      Crystal Orb/Small Egg
+  165,84   8   O large      liquid  115  20  70      
+  149,133  4   F small      liquid   50 115  60      
+  143,115  5   G small      liquid   55  55  60 yes  Black Egg
+  217,88   4   K small      frozen   70 204  55      
+  164,85   8   B small      frozen   88 153  55      
+  112,200  5   F large      liquid  140 115  55      Red Cylinder
+   18,50   8   B small      frozen   80  77  55 yes  Tesseract
+  163,46   6   A large      liquid  178  77  55      
+   78,123  3   M small      frozen   77  25  55      
+  234,20   4   F small      rock     65  77  53      Black Egg/Heaven
+   45,151  2   K small      rock     65  13  53      
+  123,101  2   K small      liquid  250  51  50 yes  
+   17,213  3   K large      liquid  790 180  45      
+  105,165  5   F large      liquid  200  75  45      
+  217,88   2   K large      liquid  415  51  45 yes  
+  163,119  4   G large      liquid  210  10  45 yes  
+  179,195  6   F large      frozen  140 120  35      
+  125,100  5   G large      frozen  180  40  35      
+  175,94   3   M large      frozen  180  38  35      
+  192,152  5   O crystal    ?       101  75  30      
+  249,0    2   M planetoid  rock      3 255  26      
+   55,32   4   K large      frozen  400 200  25      Uhlek ganglion
+   94,42   5   G large      frozen  370 153  25      
+  180,120  4   K large      frozen  250 128  25      
+  164,85   7   B large      rock    280  70  23      
+  149,133  1   F planetoid  molten   20 255  18      

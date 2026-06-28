@@ -1,0 +1,52 @@
+Monte-Carlo bio (150 trials/planet) + terrain minerals + colony value, cargo 8000.
+
+===== TOP 20 PLANETS BY TOTAL VALUE (MU) =====
+      sys orb cls mineral$   bio$ colony$   TOTAL$  status role
+  113,28   5   G    40728      0   40000    80728    safe 
+   66,102  5   G    33000    355   45000    78355    safe 
+    2,34   3   M    28800    630   45000    74430    safe 
+    7,118  3   B    27300    577   45000    72877    safe 
+   34,83   3   F    25800    843   45000    71643    safe 
+    7,118  7   B    15084   2815   50000    67899    safe 
+  179,195  6   F    33984   1821   30000    65805    safe 
+   68,66   2   M    23856    474   40000    64330    safe 
+   52,56   2   M    23088    757   40000    63845    safe 
+  145,107  1   F    29352     77   45000    63264  flares~220 
+   86,55   4   F    21852    657   40000    62509    safe 
+   46,148  4   F    21240   1049   40000    62289    safe 
+   31,27   2   G    20652   1133   40000    61785    safe 
+  175,94   3   M    36288    410   25000    61698    safe 
+   70,102  5   F    20808    481   40000    61289    safe 
+   70,102  2   F    20760    508   40000    61268    safe 
+   87,77   5   G    20580    579   40000    61159    safe 
+   88,78   2   G    20160    584   40000    60744    safe 
+  180,122  5   F    19728    947   40000    60675    safe 
+   81,98   1   M    18888    946   40000    59834    safe Focusing Stone
+
+===== BOTTOM 8 =====
+   24,95   6   M       12      0       0       12
+   94,42   6   G       12      0       0       12
+  209,80   7   G       60      0       0        3
+  234,20   8   F        0      0       0        0
+  144,44   7   M        0      0       0        0
+  131,146  6   K        0      0       0        0
+   91,139  7   G        0      0       0        0
+   11,112  2   B        0      0       0        0
+
+--- axis leaders ---
+richest BIO (expected MU):
+   17,213 o3 bio$3512 (+-514)  
+   17,213 o7 bio$3241 (+-571)  
+   14,5   o8 bio$3074 (+-512)  
+   20,198 o3 bio$3031 (+-481)  
+    4,34  o3 bio$2890 (+-487)  
+best COLONY worlds (real PLANET>EVAL payout, max 50,000):
+    7,118 o7 colony$ 50000   safe 
+   66,102 o5 colony$ 45000   safe 
+    2,34  o3 colony$ 45000   safe 
+    7,118 o3 colony$ 45000   safe 
+   34,83  o3 colony$ 45000   safe 
+  145,107 o1 colony$ 45000 flares~220 
+   68,66  o1 colony$ 45000   safe 
+  149,133 o1 colony$ 45000 flares~204 
+habitable planets (EBITS==0): 336/811;  max colony payout seen: 50000 MU

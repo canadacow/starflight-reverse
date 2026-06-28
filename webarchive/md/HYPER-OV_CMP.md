@@ -1,0 +1,1078 @@
+0 ( SHPMOV - -------- OVERLAY PREFIX ----------------------
+1 ( SHPMOV - VAR>C SHP>C PLN>C ORB>C SYS>C ENC>C
+2 ( SHPMOV - CONSTANTS
+3 ( SHPMOV - VARIABLES
+4 ( SHPMOV - INSTANCE FIELDS
+5 ( SHPMOV - @XYSHP !XYSHP !XHEADING @XHEADING ?XIDS
+6 ( SHPMOV - ?# ?-? ?PLANET ?ENCOUNTER ?SHIP ?ORBIT
+7 ( CONTEXT MODULE: PLANET
+8 ( Context Module: Planet
+9 ( CONTEXT MODULE: PLANET
+10 ( Encounter Context ifields
+11 ( Encounter Context GET-VESSEL MAKE-VESSELS
+12 ( Encounter Context KILL-VESSELS
+13 ( Context Module: Aux Graphics P-SURF>COLOR
+14 ( Encounter Context .A-VESS .AUXENC
+15 ( ENCOUNTER CONTEXT ENCSETUP ENCCLEANUP
+16 ( Encounter Context ENC-DISP
+17 ( Starport Context
+18 ( )CONTEXT - MAKE-STAR KILL-STAR
+19 ( )CONTEXT - GET-ORBIT#
+20 ( )CONTEXT - >ORBIT
+21 ( )CONTEXT - >ORBIT>
+22 ( )CONTEXT - >ORBITS ORBITS> SYSXY
+23 ( )CONTEXT - SETRANDXY SETSYSXY
+24 ( )CONTEXT - SETRANDXY SETSYSXY
+25 ( Context Module: Aux Graphics S-CLASS>COLOR
+26 ( CONTEXT MODULE: AUX GRAPHICS .SUN .PLANET
+27 ( CONTEXT MODULE: AUX GRAPHICS .ENC .AUXSYS
+28 ( )CONTEXT - SYSSETUP SYS-DISP SYSCLEANUP
+29 ( )CONTEXT -
+30 ( SHPMOV - )!CONTEXT) CTX>C !(CONTEXT)
+31 ( SHPMOV - XID-PLAN XID-ORB/*SEC ... ***misc***
+32 ( SHPMOV - CONTEXT-CASES RADIUS-CASES ***misc***
+33 ( SHPMOV - IVARCASES ICPARMS ICPARMS ***misc***
+34 ( SHPMOV -.COORDINATES -ENDURIUM
+35 ( Space Dust SDUST )DUST
+36 ( Space Dust ?DUST [.DUST]
+37 ( SHPMOV -.DUST .MVS
+38 ( SHPMOV - ?CHANGEXY .FLUX-ICON
+39 ( SHPMOV - >NEWHEADXY
+40 ( SHPMOV - #SLOPE #RELKY
+41 ( SHPMOV - #QUAD
+42 ( SHPMOV - #HEADING
+43 ( SHPMOV - HEADDIXY #HEADDIXY #NESTXY
+44 ( SHPMOV - #VECTXY MVCLIPSET #DIST
+45 ( SHPMOV - #NEWHEADXY $SPEED #BOUNDXY
+46 ( SHPMOV - NEST-EFFECTS
+47 ( SHPMOV - UNNEST-EFFECTS support
+48 ( SHPMOV - NEST-EFFECTS
+49 ( SHPMOV - UNNEST-FINIS-MESS
+50 ( SHPMOV - UNNEST-START-MESS
+51 ( SHPMOV - NEST-FINIS-MESS
+52 ( SHPMOV - NEST-FINIS-MESS
+53 ( SHPMOV - SEC-DISP DISP-SETUP
+54 ( SHPMOV - NEST-SETUP NEST-SHIPXY
+55 ( SHPMOV - NEST
+56 ( SHPMOV - RAMVESSEL )ENCOUNTER DOCK ?BOX-NEST
+57 ( SHPMOV - >FLUX-NODE
+58 ( SHPMOV - COLLIDE
+59 ( SHPMOV - ?COLLISION
+60 ( SHPMOV - ?DOUBLE-NEST
+61 ( SHPMOV - ?STARPORT
+62 ( SHPMOV - UNNEST-CLEANUP
+63 ( SHPMOV - UNNEST-SHIPXY
+64 ( SHPMOV - ?UNNEST ?DOUBLE-UNNEST
+65 ( SHPMOV - UNNEST
+66 ( SHPMOV - #BOUNDXY AUXLATE AUX-GETTERS
+67 ( SHPMOV - FLY
+68 ( SHPMOV - SET-DESTINATION
+69 ( SHPMOV - SETUP-MOV
+70 ( SHPMOV - CLEANUP-MOV
+71 ( SHPMOV - COME-NITHER
+72 ( SHPMOV INITIALIZERS
+73 ( SHPMOV -------- OVERLAY SUFFIX ----------------------
+0 ( SHPMOV -------- OVERLAY PREFIX ----------------------[10/23/85] ) ( SHPMOV - VARIABLES )
+1 31 width !
+2 2V= NAV-TIME
+3
+4 VOCABULARY SHPMOV-VOC IMMEDIATE
+5
+6 106 OPEN-OVERLAY
+7 SHPMOV-VOC DEFINITIONS
+8
+9 2600 TRANS-ALLOT
+10 NEWT-DP
+11
+12
+13 HEAD: SET--'EXTERNAL T: ' !'EXT MODULE T;
+14
+15
+
+0 ( SHPMOV - VAR>C SHP>C PLN>C ORB>C SYS>C ENC>C ) 3-22-85) ( SHPMOV - INSTANCE FIELDS ) 6/26/85)
+1
+2
+3 HEAD: VAR>C ( addr -- , ( -- i ) ) T: 1.5E >S T;
+4 HEAD: SHPC> ( ( -- i ) \ move ship to context stack)
+5 T: ( SHIP ) VAR>C T;
+6 HEAD: PLNC> ( ( -- i ) \ move current planet to context stack)
+7 T: ( PLANET ) VAR>C T;
+8 HEAD: ORBC> ( ( -- i ) \ move current orbit to context stack)
+9 T: ( ORBIT ) VAR>C T;
+10 HEAD: SYS>C ( ( -- i ) \ move current system to context stack)
+11 T: ( SYSTEM ) VAR>C T;
+12 HEAD: ENC>C ( ( -- i ) \ move current encounter to ctxt stack )
+13 T: (ENCOUNTER) VAR>C T;
+14
+15
+
+0 ( SHPMOV - CONSTANTS ) 9/26/85) ( SHPMOV - @XYSHP !XYSHP !XHEADING @XHEADING ?XIDSEC.. 3-22-85)
+1
+2 3 C: RCOLLIDE ( collision radius )
+3 0 C: PRTRADIUS ( radius of starport )
+4 75 C: DEFRAIDUS \ radius of sec map context - formerly 500
+5 0 C: ORBRADIUS ( radius of orbit context )
+6 75 C: ENCRADIUS ( radius of encounter context )
+7 400 C: SYSRADIUS ( radius of system context )
+8 64 C: VISLENGTH ( length of world window incl neb radii )
+9 62 C: VISWIDTH ( width of world window " " " " )
+10 9 C: BVISOFF ( v world xlation to center origin mainview)
+11 8 C: LVISOFF ( x world xlation to center origin mainview)
+12 6 C: MAXSPEED ( maximum distance increment for ship movement )
+13
+14
+15
+
+V: (RADIUS) ( radius of current context)
+V: [CONTEXT] ( context stack pointer to current context)
+V: XTRANS V: YTRANS ( world x,y coords of nested context)
+V: 2NEST 2NEST OFF ( double nested context flag )
+V: SKIP2WEST SKIP2WEST OFF ( force skip over of double nest )
+2V: (COLLIDE) ( colliding object iaddr) V: XCRS V: YCRS
+V: NAV-SKILL ( navigator's skill )
+V: 'AUX-CLEAN
+V: ?HAS-RING-DEVICE ( 100% identify flux )
+2V: 10*END ( 10#endurium amt )
+
+20 73 I IFIELD: !HEADING ( ship heading )
+45 11 2 IFIELD: DEST-X ( flux destination x coordinate )
+45 17 2 IFIELD: DEST-Y ( flux destination y coordinate )
+61 11 1 IFIELD: ?HOME-PLANET ( spacial context field )
+61 27 1 IFIELD: ?ENCOUNTER-ON ( encounter enable field)
+23 17 1 IFIELD: ORBIT-MASK ( system orbit mask )
+32 1 1 AFIELD: P-SURF
+32 4 1 AFIELD: P-LSEED
+32 7 2 AFIELD: P-TSEED
+
+HEAD: @XYSHP ( -- x y \ get x and y loc of ship from object)
+T: SHPC INST-X @ INST-Y @ ICLOSE t;
+head: !XYSHP ( x y -- \ set x and y loc of ship in object)
+t: SHPC INST-Y ! INST-X ! ICLOSE t;
+head: !XHEADING ( heading -- \ save ship heading <0-B>)
+t: SHPC XHEADING C! ICLOSE t;
+HEAD: @XHEADING ( -- heading \ get ship heading)
+T: SHPC @XHEADING Ce ICLOSE t;
+HEAD: ?XIDSEC ( -- t \ is the context sector map)
+T: CONTEXT-ID# @ 3 = T;
+HEAD: ?XIDENC ( -- t \ is the context encounter)
+T: CONTEXT-ID# @ 4 = T;
+0 ( SHPMOV - ?+ ?-* ?PLANET ?ENCOUNTER ?SHIP ?ORBIT ... 10/15/85 ) ( CONTEXT MODULE: PLANET )
+1
+2 HEAD: ?* ( -- t \ is the current object a star?)
+3 T: @INST-CLASS 24 = T;
+4 HEAD: ?* T; ?* NOT T;
+5 HEAD: ?PLANET ( -- t \ is the current object a planet?)
+6 T: @INST-CLASS 32 = T;
+7 HEAD: ?ENCOUNTER ( -- t \ is the current object an encounter?)
+8 T: @INST-CLASS 61 = T;
+9 HEAD: ?SHIP ( -- t \ is the current object the starship?)
+10 T: @INST-CLASS 20 = T;
+11 HEAD: ?*ORPLAN ( -- t \ star or planet?)
+12 T: ?* ?PLANET OR T;
+13 HEAD: ?HYPER ( -- f \ is the context hyperspace? )
+14 T: CONTEXT-ID# @ 3 = T;
+
+HEAD: ORB-DISP ( -- )
+T: NULL !YSHP XABS OFF YABS OFF INIT-ICONLIST
+ORB>C IOPEN +ICONBOX CDROP ICLOSE
+-5000 DUP ANCHOR D' ORBRADIUS LOCRADIUS !
+XABS OFF YABS OFF T;
+HEAD: .AUXSHIP ( -- )
+T: CONTEXT-ID# @ 2 =
+IF WHITE !COLOR (RADIUS1 @ >R
+XABS @ 36 I * -35 MAX 32 MIN 120 +
+YABS @ 36 R) * / -35 MAX 32 MIN 161 + LXPLLOT \
+THEN T;
+
+0 ( CONTEXT MODULE: PLANET )
+1
+2 HEAD: SURF>CLRMAP ( -- N )
+3 T: PLNC>C P-SURF C#
+4 OVER 4 IF 5 ELSE 1 OVER = IF 4 ELSE 3 OVER = IF 3 ELSE
+5 P-SEED C# IF 1 ELSE 2 THEN THEN THEN SWAP DROP ICLOSE T;
+7 HEAD: ORBITSETUP ( -- )
+8 T: (COLLIDE) VAR>C CI (ORBIT) 1.5!
+9 IOPEN 32 0 IFIND DROP CI (PLANET) 1.5! CDROP ICLOSE T;
+10
+11 HEAD: ORBCLEANUP ( -- )
+12 T: ?PORT OFF SKIP2NEST OFF
+13 ORB>C INST-X @ XTRNS ! INST-Y @ YTRNS ! ICLOSE
+14 NULL (PLANET) 1.5! NULL (ORBIT) 1.5! 2NEST OFF
+15 SET-EXTERNAL ! 'AUX-CLEAN & EXECUTE T;
+
+Encounter Context ifields
+AWK 7/16/85 )
+25 11 1 IFIELD: VES-HEADING
+61 21 1 IFIELD: #AT-A-TIME
+61 22 1 IFIELD: ?VES-CLASS0 61 23 1 IFIELD: ?VES-CLASS1
+61 24 1 IFIELD: ?VES-CLASS2 61 25 1 IFIELD: ?VES-CLASS3
+61 19 1 IFIELD: MAX#SHIPS 61 20 1 IFIELD: #SHIPS-DESTROYED
+52 18 1 IFIELD: BASE-EDL
+17 23 3 IFIELD: NAV
+16 27 1 IFIELD: ^NAV
+
+0 ( Context Module: Planet )
+1
+2 HEAD: ORBITSETUP ( -- )
+3 T: 6 ' MS-MESS MODULE
+4 PLNC>C IOPEN 12 0 IFIND NOT ICLOSE
+5 IF SURF>CLRMAP
+6 @INST-SPECIES 0 18 WITHIN
+7 IF CI DROP ELSE P-SEED C# THEN ( #clrmap qseed --)
+8 DUP GLOBALSEED !
+9 ' SET-PLANET MODULE
+10 ' INIT-ORBIT MODULE
+11 ' MROTATE 'EXTERNAL-EVENTS ! PLHI OFF
+12 THEN
+13 ICLOSE 6 ' NF-MESS MODULE T;
+14
+15
+
+( Encounter Context GET-VESSEL MAKE-VESSELS AWK 7/11/85 )
+CASE GET-VESSEL
+0 IS ?VES-CLASS3 1 IS ?VES-CLASS2 2 IS ?VES-CLASS1
+OTHERS ?VES-CLASS0
+
+HEAD: VCOORDS ( -- x y \ tighter radius for vessel coords if )
+( encounter is orbital. )
+T: ENCRADIUS (PLANET) 1.58 OR
+IF 5 / THEN DUP NEGATE SWAP 1+ 2DUP RRND >R RRND R> T;
+
+HEAD: MAKE-VESSELS ( ( n -- n ) )
+T: #AT-A-TIME C# DUP 2- SWAP 1+ RRND 1 MAX 0 DO 25
+BEGIN 0 4 RRND GET-VESSEL C# ?DUP UNTIL
+IOPEN 1 *CREATE VCOORDS INST-Y ! INST-X !
+0 7 RRND VES-HEADING C! ICLOSE
+LOOP 1;
+0 ( Encounter Context KILL-VESSELS
+1
+2 HEAD: KILL-VESSELS ( { n -- n } )
+3 T: ?CHILD
+4 IF IOPEN
+5 BEGIN @INST-CLASS 25 =
+6 IF IDELETE O ELSE INEXT ?FIRST THEN ?NULL OR
+7 UNTIL ICLOSE
+8 THEN T;
+9
+10
+11
+12
+13
+14
+15
+
+AWK 10/17/85) ( ENCOUNTER CONTEXT ENCSETUP ENCCLEANUP AWK 11/04/85)
+
+HEAD: ENCSETUP ( -- )
+T: (COLLIDE) 1.5@ (ENCOUNTER) 1.5! (SYSTEM) 1.5@ DO=
+IF ' NOP 'AUX-CLEAN ! THEN
+ENC>C @INST-SPECIES ORGIADDR 1.5@ ?HOME-PLANET Ce 1+
+' OVINIT-COMM MODULE
+MAKE-VESSELS ( .AUXENC ) ICLOSE T;
+
+HEAD: ENCCLEANUP ( -- )
+T: ENC>C INST-X @ XTRNS ! INST-Y @ YTRNS ! (AORIGINATOR) VAR>C
+BASE-EDL C@ EDL @ ZDUP ( 5 + >R ) -5 + RX + ( SET NEW BEDL IF )
+O MAX 100 MIN BASE-EDL C! ICLOSE ( DELTA EDL < 0 )
+KILL-VESSELS ICLOSE NULL (ENCOUNTER) 1.5!
+' NOP 'EXTERNAL-EVENTS ! 'AUX-CLEAN & EXECUTE #AUX ON
+NULL (AORIGINATOR) 1.5! >CONS-DISP !;
+
+0 ( Context Module: Aux Graphics P-SURF>COLOR AWK 11/04/85 ) ( Encounter Context ENC-DISP AWK 10/17/85 )
+
+1
+2 CASE P-SURF>COLOR
+3 1 IS VIOLET 2 IS BLUE 3 IS WHITE 4 IS ORANGE
+4 OTHERS BROWN
+5
+6 HEAD: >CONS-DISP ( -- )
+7 T: CONTEXT-ID# @ 4 =
+8 IF ' CSSCALE MODULE
+9 ELSE !ICONFONT
+10 9 4B YWLD:XPIX D! 8 32 XWLD:XPIX D!
+11 XLDEST OFF YLLDEST OFF
+12 THEN T;
+13
+14
+15
+
+HEAD: ENC-DISP ( -- )
+T: XABS OFF YABS OFF NULL 'XYSHP INIT-ICONLIST
+ENC>C IOPEN +ICONBOX COROP ICLOSE
+-5000 DUP ANCHOR D! ENCRADIUS LOCADIUS ! ( .AUXSHIP ) T;
+
+0 ( Encounter Context .A-VESS .AUXENC
+1 EXIT
+2 HEAD: .A-VESS ( { i -- i } )
+3 T: INST-X @ 36 ENCRADIUS #/ 120 +
+4 INST-Y @ 36 ENCRADIUS #/ 161 + LPLDT T;
+5
+6 HEAD: .AUXENC ( { i -- i } )
+7 T: BLACK ERASE-AUXILIARY
+8 (PLANET) 1.5@ ZDUP DO= NOT
+9 IF >CS P-SURF C@ ICLOSE P-SURF>COLOR !COLOR
+10 119 161 3 FILLCIRC 120 161 3 FILLCIRC
+11 ELSE 2DROP THEN
+12 IFIRST LT-GREEN !COLOR
+13 BEGIN @INST-CLASS 25 =
+14 IF .A-VESS THEN INEXT ?FIRST
+15 UNTIL 6 #AUX ! T;
+
+AWK 10/17/85) ( Starport Context AWK 10/11/85)
+
+HEAD: PRITSETUP ( -- )
+T: TIME-PASSING OFF ?PORT ON T;
+
+HEAD: PRITCLEANUP ( -- )
+T: TIME-PASSING ON CFIGARRAYS
+PLN>C INST-X @ XTRNS ! INST-Y @ YTRNS ! ICLOSE T;
+0 ( >CONTEXT - MAKE-STAR KILL-STAR
+1
+2 HEAD: MAKE-STAR ( -- \ build a star object inside the current )
+3 ( system)
+4 T: SYS>C
+5 INST-QTY @ ( flare-date)
+6 24 !INST-SPECIES IOPEN ! *CREATE
+7 INST-QTY !
+8 INST-X OFF INST-Y OFF ( position star to origin)
+9 ICLOSE ICLOSE T;
+10
+11 HEAD: KILL-STAR ( -- \ delete the star object in the current )
+12 ( system)
+13 T: SYS>C IOPEN 24 0 IFIND IF IDELETE THEN ICLOSE ICLOSE T;
+14
+15
+
+6/13/85) ( >CONTEXT - ORBIT)
+HEAD: ORBIT> (( sys orb -- sys i ) \ delete the orbit object )
+( and move it's content's to the system level. Pack )
+( orbital encounters. Maintains order of items within orbit.)
+T: IOPEN
+BEGIN
+?NULL
+WHILE
+IEXTRACT CI' <INSERT
+ICLOSE ?FIRST IF IPREV MAKEIST INEXT THEN IOPEN
+REPEAT
+ICLOSE IDELETE T;
+
+HEAD: >ORBITS ( -- \ INSERT ORBIT OBJECTS INTO STARSYSTEM)
+T: PREV-ORBIT OFF SYS>C ORBIT-MASK C# ORBITS !
+IOPEN ' ?*ORPLAN ' (*ORBIT) EACH ICLOSE ICLOSE T;
+
+1/7/85)
+
+0 ( >CONTEXT - GET-ORBIT#
+1
+2 V: PREV-ORBIT V: ORBITS
+3
+4 HEAD: GET-ORBIT# ( -- n )
+5 T: 9 PREV-ORBIT @ !+ DO I BIT ORBITS @ AND
+6 IF I PREV-ORBIT ! LEAVE THEN
+7 LOOP PREV-ORBIT @ T;
+8
+9
+10
+11
+12
+13
+14
+15
+
+6/17/85) ( >CONTEXT - >ORBITS ORBITS) SYSXY
+HEAD: ?-ORBIT ( { n -- n } )
+T: @INST-CLASS II = @INST-SPECIES 4 = AND
+IF ORBIT> ELSE INEXT THEN T;
+
+HEAD: ORBITS> ( -- \ DELETE ORBIT OBJECTS)
+T: SYS>C IOPEN
+BEGIN ?LAST NOT
+WHILE ?-ORBIT
+REPEAT ?-NULL
+IF ?-ORBIT THEN CDROP ICLOSE T;
+
+HEAD: SYSXY ( -- X Y \ GET SYSTEM X & Y FOR CURRENT STAR SYSTEM)
+T: SYS>C INST-X @ INST-Y @ ICLOSE T;
+
+10/15/85)
+
+0 ( >CONTEXT - >ORBIT
+1
+2 HEAD: ()ORBIT ( { i -- orb } \ insert the current object into
+3 ( an orbit object. )
+4 T: @INST-CLASS 32 =
+5 IF GET-ORBIT# ELSE 0 THEN
+6 I! 4 !CREATE IEXTRACT 2OVER ( box i box -- )
+7 IINSERT ( box -- )
+8 ?NULL IF CI' IINSERT IFIRST
+9 ELSE CI' IINSERT
+10 ?FIRST IF IPREV MAKEIST
+11 ELSE IPREV
+12 THEN
+13 THEN INST-QTY ! T; \ store orbit# or 0
+14
+15
+
+6/14/85) ( >CONTEXT - SETRANDXY SETSYSXY
+HEAD: SETRANDXY ( ( I --I ) \ SET RANDOM X & Y LOCATION FOR )
+( CURRENT OBJECT)
+T: SYSRADIUS 5 - DUP NEGATE SWAP 2DUP RRND INST-X !
+RRND INST-Y ! T;
+
+HEAD: SETELLIPSEXY ( ( I -- I ) )
+T: INST-QTY @ 4 * 2+ >R I NEGATE
+I 1+ RRND DUP SYSRADIUS 36 +/ INST-X !
+I R+ * SWAP DUP + - O SORT
+O 2 RRND 2* I- * SYSRADIUS 36 +/ INST-Y ! T;
+
+10/15/85)
+
+HEAD: OCORDS ( ( I -- I ) )
+T: IOPEN ?PLANET ICLOSE
+IF SETELLIPSEXY ELSE INST-X OFF INST-Y OFF THEN T;
+0 ( )CONTEXT - SETRNDXY SETSYSXY
+1
+2 CASE ( )COORDS)
+3 11 IS OCOORDS 61 IS SETRNDXY
+4 OTHERS NOP
+5
+6 HEAD: SETPLNXY ( -- \ set x & y locations for planets )
+7 T: SYS:C ?CHILD
+8 IF IOPEN
+9 BEGIN @INST-CLASS ( )COORDS) INEXT
+10 ?FIRST UNTIL ICLOSE
+11 THEN ICLOSE T;
+12
+13
+14
+15
+
+6/14/85) ( CONTEXT MODULE: AUX GRAPHICS .ENC .AUXSYS AWK 10/15/85 )
+HEAD: .ENCS ( ( i i' -- i i" ) )
+T: LT-BGREEN !COLOR
+BEGIN ?ENCOUNTER
+IF INST-X @ 36 SYSRADIUS */ 120 +
+INST-Y @ 36 SYSRADIUS */ 161 + LPLOT
+THEN INEXT ?FIRST UNTIL T;
+
+HEAD: .AUXSYS ( -- )
+T: >DISPLAY DCLIPSET BLACK ERASE-AUXILIARY
+SYS:C @INST-SPECIES .SUN ORBIT-MASK C@ IOPEN
+9 I DO I BIT OVER AND
+IF GREY1 !COLOR 120 161 I 4 + 1+ 1 1 ,ELLIPSE ,PLANET THEN
+LOOP DROP IFIRST .ENCS
+CDROP ICLOSE 5 #AUX ! T;
+
+0 ( Context Module: Aux Graphics S-CLASS>COLOR AWK 7/22/85 ) ( )CONTEXT - SYSSETUP SYS-DISP SYSCLEANUP 10/17/85)
+1
+2 CASE S-CLASS>COLOR
+3 ASCII M IS RED ASCII K IS ORANGE ASCII B IS YELLOW
+4 ASCII F IS WHITE ASCII A IS GREEN ASCII B IS LT-BLUE
+5 OTHERS BLUE
+6
+7
+8
+9
+10
+11
+12
+13
+14
+15
+
+HEAD: SYSSETUP ( -- )
+T: (COLLIDE) 1.5@ (SYSTEM) 1.5! ' .AUXSYS 'AUX-CLEAN !
+MAKE-STAR >ORBITS SETPLNXY .AUXSYS T;
+
+HEAD: SYS-DISP ( -- )
+T: INIT-ICONLIST
+(SYSTEM) VAR:C IOPEN +ICOMBOX CDROP ICLOSE
+-5000 DUP ANCHOR D! SYSRADIUS LOCADIUS ! .AUXSHIP T;
+
+HEAD: SYSCLEANUP ( -- )
+T: SYS:C INST-X @ XTRNS ! INST-Y @ YTRNS ! ICLOSE
+ORBITS> KILL-STAR NULL (SYSTEM) 1.5! #AUX ON T;
+
+0 ( CONTEXT MODULE: AUX GRAPHICS .SUN .PLANET AWK 10/15/85 ) ( )CONTEXT -
+11/04/85)
+HEAD: .SUN ( n -- )
+T: S-CLASS>COLOR !COLOR 120 161 2 FILLCIRC T;
+HEAD: .PLANET ( ( i -- i ) )
+T: BEGIN
+6 @INST-CLASS 11 =
+(is object a )
+7 IOPEN ?PLANET AND DUP ( planet box? )
+8 IF P-SURF C@ P-SURF>COLOR !COLOR THEN ( get surf color )
+9 ICLOSE DUP NOT ( go on to next )
+10 IF INEXT ?FIRST OR
+11 ELSE INST-X @ 36 SYSRADIUS */ 120 + ( or center x,y )
+12 INST-Y @ 36 SYSRADIUS */ 161 + ( on aux screen )
+13 I I I FILLELLIP ( and plot planet )
+14 INEXT THEN ( set up for next pass )
+15 UNTIL T;
+HEAD: RNDCPT ( r -- x y )
+T: 0 OVER 3 2 */ 1+ RRND
+SWAP DUP * OVER 2 3 */ DUP * - 0 SORT 0 SWAP 1+ RRND
+0 2 RRND IF NEGATE THEN SWAP 0 2 RRND IF NEGATE THEN T;
+HEAD: ?CAN-Navigate ( -- f )
+T: TIME D@ NAV-TIME D> T;
+0 ( SHPMOV - ){CONTEXT} CTX>C !{CONTEXT}
+1
+2 HEAD: >{CONTEXT} ( -- \ set context stack to frame pointer)
+3 T: [CONTEXT] @ CXSP ! SET-CURRENT T;
+4
+5 HEAD: CTX>C ( (--i) \ copy current ctxt iaddr to top of stack )
+6 t: (SHIPBOX) VAR>C T;
+7
+8 HEAD: ![CONTEXT] ( -- \ set context stack frame pointer to tos)
+9 T: CXSP @ ![CONTEXT] ! T;
+10
+11
+12
+13
+14
+15
+
+( SHPMOV - IVARCASES #CPARMS !CPARMS ***misc*** 5/20/85)
+CASE IVARCASES ( xid# -- varaddr \ find address of iaddr )
+( holding variable given context id#)
+0 IS (PLANET)
+1 IS (ORBIT)
+2 IS (SYSTEM)
+4 IS (ENCOUNTER)
+OTHERS (SHIPBOX)
+
+HEAD: #CPARMS ( i -- ivar xid# radius \ compute context parms)
+T: 2DUP )C!S #INST-SPECIES #INST-CLASS
+CONTEXT-CASES DUP RADIUS-CASES>R>R
+I IVARCASES R>R ICLOSE T;
+HEAD: !CPARMS ( i ivar xid# radius -- \ store context parms)
+T: (RADIUS) ! CONTEXT-ID# !R 2DUP R> I.S! (SHIPBOX) 1.5' I;
+
+0 ( SHPMOV - XID-PLAN XID-ORB/*SEC ... ***misc*** 3-20-85)
+1
+2 HEAD: XIDPLN ( species -- 0 \ planet context id)
+3 T: DROP 0 T;
+4 HEAD: XIDORB/SEC ( species -- 1 or 3 \ orbit or sec context id)
+5 T: 4 = IF 1 ELSE 3 THEN T;
+6 HEAD: XIDSYS T: DROP 2 T;
+7 HEAD: XIDENC T: DROP 4 T;
+8 HEAD: XIDPRIT T: DROP 5 T;
+9
+10
+11
+12
+13
+14
+15
+
+( SHPMOV - .COORDINATES -ENDURIUM 10/11/85)
+HEAD: .COORDINATES ( -- \ display ship starmap coordinates)
+T: >DISPLAY XORMODE OFF >IFONT
+3 GREY1 198 22 2DUP SWAP POS. POS.PXT ( erase old coords)
+3 GREY1 198 48 POS.PXT
+WHITE !COLOR ?CAN-NAVIGATE
+IF EXSYSHP ELSE 0 2000 RRND 0 2000 RRND THEN
+*MAPSCALE / SWAP *MAPSCALE / 3 .R 48 xBLT ! . T;
+
+HEAD: .E3 T: YELLOW !COLOR " FUEL SUPPLY LOW" .TTY BEEP T;
+HEAD: .E2 T: ORANGE !COLOR " FUEL SUPPLY CRITICAL" .TTY BEEP T;
+HEAD: .E1 T: PINK !COLOR " OUT OF FUEL" .TTY BEEP T;
+CASE .EX 1 IS .E1 2 IS .E2 3 IS .E3 OTHERS NOP
+HEAD: -ENDURIUM ( -- )
+T: -1. 10*END De 0+ 2DUP NULL DMAX 10*END D: 100 U/MOD 1+
+SWAP 0= *.EX T;
+
+0 ( SHPMOV - CONTEXT-CASES RADIUS-CASES ***misc*** 7/25/85)
+1
+2 CASE CONTEXT-CASES ( species class -- context-id#)
+3 32 IS XIDPLN
+4 11 IS XIDORB/SEC
+5 23 IS XIDSYS
+6 61 IS XIDENC
+7 18 IS XIDPRIT ( actually docking into ship-config )
+8 OTHERS UNRAVEL
+9
+10 CASE RADIUS-CASES ( context-id# -- radius )
+11 1 IS ORBRADIUS
+12 2 IS SYSRADIUS
+13 4 IS ENCRADIUS
+14 5 IS PRTRADIUS
+15 OTHERS DEFRAADIUS
+
+( Space Dust SDUST >DUST AMK 10/23/85)
+72 C: XBND 120 C: YBND
+255 C: XLIM 255 C: YLIM
+
+V: SDUST -2 DP +!
+130 C, 40 C, 56 C, 125 C, 215 C, 51 C,
+212 C, 118 C, 178 C, 67 C, 200 C, 82 C,
+58 C, 112 C, 134 C, 83 C, 159 C, 123 C,
+61 C, 205 C, 127 C, 22 C, 39 C, 116 C,
+
+HEAD: >DUST ( -- )
+T: SDUST 24 + SDUST DO
+0 XLIM RRND I C! 0 YLIM RRND I 1* C!
+2 +LOOP T;
+0 ( Space Dust ?DUST [.DUST]
+1
+2 HEAD: ?DUST ( x y -- x' y' )
+3 T: YLIM MOD DUP O YBND WITHIN * SWAP
+4 XLIMIT MOD DUP O XBND WITHIN * SWAP T;
+5
+6 HEAD: (.DUST) ( x y -- )
+7 T: XABS @ 500 + YMLD:XPIX DB SWAP #/
+8 YABS @ 500 + YMLD:YPIX DB SWAP #/
+9 ROT + >R + R> ?DUST 2DUP +
+10 IF YBND - NEGATE SWAP XBND - NEGATE SWAP LPLT
+11 ELSE 2DROP THEN T;
+12
+13
+14
+15
+
+AWK 9/23/85) ( SHPMOV ->NEWHEADXY 9/30/85)
+HEAD: (>NEWHEADXY) ( heading x y -- )
+T: .AUXSHIP
+2DUP YABS ! XABS ! 2DUP !XYSHP
+2DUP ILOCAL @-1- POINTICON 'IV !IX ?XIDENC NOT
+IF 2DUP BVISOFF - SWAP LVISOFF - SWAP
+2SWAP VISLENGTH + SWAP VISWIDTH + SWAP !VISWINDOW
+ELSE 2DROP THEN ?HYPER
+IF .COORDINATES THEN
+DUP HEADING ! 27 + !ID ( icon based on heading)
+.AUXSHIP.MVS T;
+
+HEAD: >NEWHEADXY ( heading x y -- \ move ship to new location)
+( and heading)
+T: ?CHANGEXY IF (>NEWHEADXY) THEN T;
+
+0 ( SHPMOV -.DUST .MVS
+1
+2 HEAD: .DUST ( -- )
+3 T: GREY1 !COLOR
+4 ?DUST 8 + context-id# @ 2 = 16 * + SDUST DO
+5 I C@ I t+ C@ (.DUST)
+6 2+LOOP T;
+7
+8 : .MVS ( -- )
+9 ?XIDENC NOT
+10 IF MAINVIEW VCLIPSET DARK
+11 CONTEXT-ID# @ 2 4 WITHIN \ hyperspace or system
+12 IF .DUST THEN
+13 .LOCAL-ICONS VDISPLAY
+14 >DISPLAY DCLIPSET
+15 THEN ;
+
+[1/04/85] ( SHPMOV - #SLOPE #RELXY 3-20-85)
+HEAD: #SLOPE ( x y -- s l OR 0 \ compute the slope + 100 from )
+( origin to x,y and leave a code for undefined.)
+T: SWAP ( dy dx --)
+?DUP IF 100 SWAP */ 1
+ELSE DROP 0
+THEN T;
+
+HEAD: #RELXY ( Xo Yo Xd Yd -- x' y' \ compute x y relative to)
+( origin)
+T: ROT - >R SWAP - R> T;
+
+0 ( SHPMOV - ?CHANGEXY .FLUX-ICON
+1
+2 HEAD: .FLUX-ICON ( -- )
+3 T: BCRS EIX EIX WLD!SCR GREY1 !COLOR
+4 CURSORSPACE ABLT ! 1 WBLT ! 1 LBTL ! XORMODE OFF
+5 NAV-SKILL @ 16 250 +/?HAS-RING-DEVICE @ MAX 0 DO
+6 2DUP 15 RNDPCF ROT + YBLT ! + XBLT ! BLT
+7 LOOP 2DROP !CRS T;
+8
+9 HEAD: ?CHANGEXY ( HEADING X Y -- [HEADING X Y I] OR 0 \ IS NEW) DECIMAL
+10 ( LOCATION AND HEADING DIFFERENT THAN CURRENT?)
+11 T: >R >R >R
+12 I HEADING @ =
+13 I' XABS @ = AND
+14 J YABS @ = AND NOT >V R> R> R> V>
+15 ?DUP 0= IF 2DROP DROP 0 THEN T;
+
+7/17/85) ( SHPMOV - #QUAD 3-20-85)
+2 BASE !
+HEAD: #QUAD ( x y -- q \ compute trig quadrant given x y)
+T: 0C NOT IF 0011 ELSE 1100 THEN SWAP
+0C NOT IF 1001 ELSE 0110 THEN AND
+DUP 1000 AND IF 2/
+ELSE DUP 0100 AND IF 1- THEN
+THEN T;
+0 ( SHPMOV - #HEADING )
+1
+2 HEAD: #HEADING ( Xo Yo Xd Yd -- h \ compute heading number )
+3 ( <0-8> given location and destination. 8 is null heading. )
+4 T: #RELYX 2DUP DO= NOT
+5 IF ZDUP #QUAD OR ( x y -- q \
+    Heading codes are:
+    I I AND NOT IF SWAP THEN ( 3 2 1 )
+    ABS SWAP ABS SWAP ( norm to 1st quad \( / \ ) )
+    #SLOPE ( 4 -8 -0 )
+    IF DUP 4I < IF DROP O ELSE ( / \ )
+    24I > IF 2 ELSE 1 THEN THEN ( 5 6 7 )
+    ELSE 2 ( undefined slope )
+    THEN
+    R> 1- 2* +
+ELSE 2DROP B THEN T;
+
+HEAD: #SPEED ( -- n \ compute distance moved per iteration)
+( based on location of ship relative to cursor)
+T: XABS @ YABS @ XCRS @ YCRS @ #DIST MAXSPEED MIN T;
+
+HEAD: #NEWHEADXY ( -- heading x y \ compute new heading & xy)
+T: XABS @ YABS @ 2DUP XCRS @ YCRS @ #HEADING ( x y h --)
+DUP B = IF DROP HEADING @ THEN
+    R> I #SPEED #VECTXY R> ( x y h --)
+ROT ROT T;
+
+0 ( SHPMOV - HEADDXY #HEADXY #NESTXY )
+1
+2 V: HEADDXY -2 DP +!
+3 1 C, 0 C, 1 C, 1 C, 0 C, 1 C, -1 C, 1 C, -1 C, 0 C,
+4 -1 C, -1 C, 0 C, -1 C, 1 C, -1 C,
+5
+6 HEAD: #HEADDXY ( heading -- dx dy \ compute "unit" vector )
+7 ( given heading )
+8 T: 2* HEADDXY + DUP +-e SWAP 1+ +-0 T;
+9
+10 HEAD: #NESTXY ( radius heading -- x y \ compute entry coords)
+11 ( given entry heading and context radius)
+12 T: #HEADDXY R> R
+13 1- R> OVER * NEGATE SWAP R> * NEGATE T:
+
+0 ( SHPMOV - #VECTXY MVCLIPSET #DIST )
+1 HEAD: #VECTXY ( x y heading dist. -- x'y' \ compute new xy )
+2 ( given location, heading and distance)
+3 T: )R #HEADXY
+4 I * SWAP R> * SWAP ( x y dx dy --)
+5 ROT + >R + R> T;
+6 HEAD: ACLIPSET ( -- \ set clipping window to auxill in mv buf)
+7 T: 71 71 0 0 SETCLIPWINDOW T;
+8
+9 HEAD: MVCLIPSET ( -- \ set clipping window to mainview in full)
+10 ( screen coordinates)
+11 T: 191 75 72 4 SETCLIPWINDOW T;
+12
+13 HEAD: #DIST ( Xo Yo Xi Yi -- n \ compute distance)
+14 T: ROT - DUP * R - DUP * R> + 0 SORT
+15 10*END DB DO= NOT * T;
+0 ( SHPMOV - NEST-EFFECTS
+3-19-85) ( SHPMOV - NEST-FINIS-MESS 9/11/85)
+
+0 ( SHPMOV - UNNEST-FINIS-MESS
+6/28/85) ( SHPMOV - NEST-FINIS-MESS 9/11/85)
+
+0 ( SHPMOV - UNNEST-START-MESS
+6/28/85) ( SHPMOV - SEC-DISP DISP-SETUP 9/02/85)
+
+HEAD: SEC-DISP ( -- )
+T: IGLOBAL @ *GLOBAL @ = NOT
+IF #SECS )>S IOPEN INIT-ICONLIST
++ICONBOX IGLOBAL @ *GLOBAL ! CDROP ICLOSE
+THEN -5000 DUP ANCHOR D! DEFRADIUS LOCRA DIUS ! T;
+
+CASE DISP-SETUP
+1 IS ORB-DISP
+2 IS SYS-DISP
+3 IS SEC-DISP
+4 IS ENC-DISP
+OTHERS MOP
+0 ( SHPMOV - NEST-SETUP  NEST-SHIPXY )
+1 CASE NEST-SETUP ( xid# -- \ set up context )
+2 \ 0 IS NOP ( bio tv, etc. )
+3 1 IS ORBSETUP
+4 2 IS SYSSETUP
+5 \ 3 IS NOP \ no setup needed for hyperspace
+6 4 IS ENCSETUP
+7 5 IS PRTSETUP
+8 OTHERS NOP
+9
+10 HEAD: NEST-SPACEXY ( n -- \ position ship within new space ctx )
+11 T: I = NOT
+12 IF HEADING @ (RADIUS) @ OVER #NESTXY 2DUP )R >R >NEWHEADXY
+13 R> RX YCRS ! XCRS !
+14 THEN T;
+15
+
+10/10/85) ( SHPMOV - >FLUX-NODE
+HEAD: SET-FLUX-STATE ( x y ( i -- i ) \ set traversal flags )
+T: IGLOBAL @ ?ICONS-AT ?DUP
+IF 0 DO POINTICON eid 255 =
+IF 3 !IC EIL @IH )C+S !INST-SPECIES ICLOSE THEN LOOP THEN T;
+
+HEAD: >FLUX-NODE ( i -- \ move ship through flux)
+T: )C+S
+INST-X @ INST-Y @ SET-FLUX-STATE ( set source flux flags )
+DEST-X @ DEST-Y @ SET-FLUX-STATE ( set target flux flags )
+'OVFLUX-EFFECT MODULE ( flash effect to display )
+HEADING @ DEST-X @ DEST-Y @ ( get destination )
+ICLOSE 0 BRND RCOLLIDE !+ ( arrive out of collis rad )
+#VECTXY >NEWHEADXY ( move ship to new coords )
+ORGLIST .MVS
+TIME D@ 250 NAV-SKILL @ -500 U+ D+ NAV-TIME D! T;
+
+0 ( SHPMOV - NEST
+1 : NEST ( i -- \ enter nested context i )
+2 (SHIPBOX) VAR>C OPEN CDROP
+3 SHPC )EXTRACT ( i s -- , ( i;i"--))
+4 )CONTEXTI 2SWAP )C+S ( s --, ( i;i"--))
+5 CI IINSERT !CONTEXTI
+6 CI #CPARMS !CPARMS CONTEXT-ID# @
+7 DUP ' NS-MESS MODULE ( "starting transition..")
+8 DUP NEST-SPACEXY ( position ship in context)
+9 DUP NEST-SETUP ( set up new context)
+10 DUP DISP-SETUP ( display setup)
+11 SET-EXTERNAL ( external event )
+12 >CONS-DISP ORGLIST )DUST HEADING @ XABS @ YABS @ ()NEWHEADXY)
+13 ' NF-MESS MODULE ( "transition complete.")
+14 XABS @ XCRS ! YABS @ YCRS ! 'KEY DROP
+15 NULL (COLLIDE) 1.5! ;
+
+10/22/85) ( SHPMOV - COLLIDE
+CASE COLLIDE ( i class -- \ handle class dependent collision)
+11 IS ?BOX-NEST ( orbit)
+18 IS NEST ( dock w/starport 18 is ship-config class)
+23 IS NEST ( starsystem)
+25 IS RAMVESSEL
+45 IS >FLUX-NODE
+61 IS >ENCOUNTER ( encounter)
+OTHERS ZDROP ( nebula, planet)
+
+0 ( SHPMOV - RAMVESSEL >ENCOUNTER DOCK ?BOX-NEST
+1
+2 HEAD: RAMVESSEL ( i -- \ handle vessel collision with ship)
+3 T: )C+S CI @INST-SPECIES ICLOSE 24 = \ is debris?
+4 IF ZDROP ( (-- ?GET-DEBRIS ) ELSE ZDROP THEN T;
+5
+6 HEAD: >ENCOUNTER ( i -- \ nest into active encounter or nop)
+7 T: )C+S CI ?ENCOUNTER-ON CB ICLOSE IF NEST ELSE 2DROP THEN T;
+8
+9 HEAD: ?BOX-NEST ( i -- )
+10 T: )C+S OPEN )INST-CLASS 24 = NOT ICLOSE
+11 IF CI ICLOSE NEST ELSE ICLOSE THEN T;
+12
+13
+14
+15
+
+10/17/85) ( SHPMOV - ?COLLISION
+HEAD: ?COLLISION ( -- i class ) OR 0 \ check for collision)
+T: @YSHP RCOLLIDE ILOCAL @ ?ICONS-LOCUS ( nnnnn cnt -- )
+?DUP IF NULL (COLLIDE) 1.5!
+0 DO POINTICON
+EIL @IH #SHIP D=
+( not ship or )
+@ID 51 1SI WITHIN @IC DX-GREEN = AND OR NOT ( nebula )
+CONTEXT-ID# @ 1 = NOT AND ( or in orbit )
+IF EIL @IH (COLLIDE) 1.5! THEN
+LOOP
+(COLLIDE) 1.5@ OR
+IF (COLLIDE) VAR>C CI @INST-CLASS
+INST-X @ XTRANS ! INST-Y @ YTRANS ! ICLOSE 1
+ELSE 0 THEN T;
+ELSE 0 THEN T;
+0 ( SHPMOV - ?DOUBLE-NEST
+1 HEAD: ?2NEST.ETC ( -- f )
+2 T: (COLLIDE) 1.5@ DD= (a. if no collision )
+3 2NEST @ 0= AND (b. and not double nested )
+4 CONTEXT-ID# @ 1 = AND DUP T; (c. and in orbital context )
+AWK 10/17/85) ( SHPMOV - UNNEST-SHIPXY 10/10/85)
+HEAD: UNNEST-SPACEXY ( n -- \ position ship within prev ctxt)
+T: HEADING @ >R I
+XTRNS @ YTRNS @ R> RCOLLIDE 1+ #VECTXY >NEWHEADXY T;
+
+6 HEAD: ?DOUBLE-NEST ( -- i class f \ force collide w/orbital enc)
+7 T: ?2NEST.ETC SKIP2NEST @ XOR (if not forcing skip2nest)
+8 IF PLNC IOPEN 61 O IFIND DUP (d. that has an encounter)
+9 IF ?ENCOUNTER-ON C@ DUP (e. which is active)
+10 IF CI (COLLIDE) 1.5! (f. make it the colldee)
+11 2NEST ON (g. set double-nest flag)
+12 THEN AND
+13 THEN CDROP ICLOSE AND
+14 THEN
+15 IF (COLLIDE) VAR>C CI @INST-CLASS ICLOSE I ELSE 0 THEN T;
+
+0 ( SHPMOV - ?STARPORT
+2 HEAD: ?STARPORT ( -- i class f \ force collide w/ starport )
+3 T: ?2NEST.ETC
+4 IF PLNC IOPEN 12 O IFIND DUP (d. that has Starport then )
+5 IF CI (COLLIDE) 1.5! (e. make Starport colldee)
+6 2NEST ON (f. set double-nest flag)
+7 THEN CDROP ICLOSE AND
+8 THEN
+9 IF *SHIP-CONFIG 19 ! (dock w/starport ship-config)
+10 5B FILE# ! I RECORD# !
+11 * LAUNCH* 18TN
+12 SWAP CMOVE SET-CURRENT
+13 ELSE 0 THEN T;
+AWK 9/11/85) ( SHPMOV - ?UNNEST ?DOUBLE-UNNEST 10/17/85)
+HEAD: ?UNNEST ( -- t \ time to unnest?)
+T: ?HYPER
+IF 0 ELSE ?ENCOUNTER
+IF XABS @ YABS @ (RADIUS) @ ILOCAL @ ?ICONS-LOCUS DUP >R ?DUP
+IF 0 DO DROP LOOP THEN R> 1 = (no nearby alien ships?)
+ENC>C ?ENCOUNTER-ON C@ NOT OR (encounter off?)
+MAX#SHIPS @ SHIPS-DESTROYED CE OVER = (all destroyed?)
+SWAP 255 < AND OR ICLOSE DUP SKIP2NEST ! (ltd amount?)
+ELSE XABS @ ABS YABS @ ABS MAX (RADIUS) @
+THEN THEN T;
+HEAD: ?DOUBLE-UNNEST ( -- f \ unnest twice from orbital enc? )
+T: 2NEST @ SKIP2NEST @ XOR CONTEXT-ID# @ 1 = AND T;
+
+0 ( SHPMOV - UNNEST-CLEANUP
+1
+2 CASE UNNEST-CLEANUP ( xid# -- \ set up context)
+3 \ 0 IS NOP (PLNCLEANUP ) \ handled by Bob's code
+4 1 IS ORBICLEANUP
+5 2 IS SYSCLNEUP
+6 \ 3 IS NOP \ because we never leave space!
+7 4 IS ENCCLNEUP
+8 5 IS PRTCLEANUP
+9 OTHERS NOP
+10
+11
+12
+13
+14
+15
+7/19/85) ( SHPMOV - UNNEST 10/21/85)
+: UNNEST ( -- \ leave nested context to next level up)
+(SHIPBOX) VAR>C IOPEN CDROP
+SHIP>C IEXTRACT ICLOSE ( s -- , { i;i"--})
+CONTEXT-ID# @ >R
+I ' US-MESS MODULE ("leaving ______")
+I UNNEST-CLEANUP
+)[CONTEXT] ICLOSE ( s --, { i;i"--} \ pop context)
+CI IINSERT !CONTEXT] (--, {i;i"--}) \ insert ship)
+CI #CPARMS !CPARMS (set context pars)
+CONTEXT-ID# @ UNNEST-SPACEXY (reposition ship)
+SET- EXTERNAL (external event)
+DISP-SETUP (display setup)
+ORGLIST >DUST HEADING @ XABS @ YABS @ (NEWHEADXY)
+R> ' UF-MESS MODULE ("unnest complete")
+XABS @ XCRS ! YABS @ YCRS ! 'KEY DROP ;
+0 ( SHPMOV - #BOUNDXY AUXLATE AUX-BETTERS )
+1
+2 HEAD: #BOUNDXY ( X Y -- X'Y' \ BOUND COORDINATES TO MAP )
+3 T: ?HYPER IF 0 MAX 219 *MAPSCALE * MIN SWAP
+4 0 MAX 249 *MAPSCALE * MIN SWAP THEN T;
+5
+6 : (GET-AUX) ( -- )
+7 #AUX @ DUP 5 = NOT (SYSTEM) 1.5@ D0= OR NOT
+8 IF DROP .AUXSYS
+9 ELSE 6 = NOT (ENCOUNTER) 1.5@ CS C1 DO= OR NOT
+10 IF ( .AUXENC ) THEN ICLOSE
+11 THEN ;
+12
+13 : (GET-CX-AUX) ( -- )
+14 CONTEXT-ID# @ DUP 4 = IF ENC)C ( .AUXENC ) ICLOSE THEN
+15 2 = IF .AUXSYS THEN ;
+
+( SHPMOV - SETUP-MOV )
+10/18/85) ( SHPMOV - SETUP-MOV )
+10/21/85)
+: SETUP-MOV ( -- \ initialize for movement )
+8 ' ov?ARTIFACT MODULE 16* ?HAS-RING-DEVICE !
+#STARSHIP-HOLD >CS IOPEN 11 10 IFIND
+IF IOPEN 26 6 IFIND INST-QTY @ * 10 U* CDROP ELSE NULL THEN
+10*END D! CDROP ICLOSE
+CONTEXT-ID# @ 1 =
+IF 6 ' US-MESS MODULE THEN
+*ASSIGN-CREW >CS NAV VAR>C *NAV C0 NAV-SKILL ! CDROP ICLOSE
+SET-EXTERNAL >CONS-DISP
+CONTEXT-ID# @ DISP-SETUP ( display setup )
+ORGLIST HEADING @ XABS e YABS @ (>NEWHEADXY)
+CONTEXT-ID# @ 1 =
+IF 6 ' UF-MESS MODULE ELSE FLY THEN ;
+
+0 ( SHPMOV - FLY )
+10/11/85) ( SHPMOV - CLEANUP-MOV )
+10/16/85)
+1 HEAD: (FLY) ( -- )
+2 T: ?COLLISION >R ( collided w/ something? )
+3 ?DOUBLE-NEST RX OR >R ( or orbiting a homeworld? )
+4 ?STARPORT RX OR ( or at starport? )
+5 IF COLLIDE THEN T;
+6
+7 : FLY ( -- \ fly ship toward destination. Handles context )
+8 ( changes, collisions and boundary limits.)
+9 #NEWHEADXY ( heading x y -- \ compute new heading & xy )
+10 #BOUNDXY ( limit xy if hyperspace )
+11 >NEWHEADXY ( update location.icon etc. )
+12 -ENDURUM ( decrement fuel supply )
+13 ?UNNEST ?DOUBLE-UNNEST OR
+14 IF UNNEST THEN ORGLIST ( unnest from current context )
+15 (FLY) ;
+
+: CLEANUP-MOV ( -- \ clean up after movement)
+#STARSHIP-HOLD >CS IOPEN 11 10 IFIND DROP IOPEN 26 6 IFIND
+IF 10*END DB 10 U*MOD INST-QTY ! DROP THEN
+ICLOSE CDROP ICLOSE
+CONTEXT-ID# @ 1 =
+IF ORBITSETUP THEN
+CONTEXT-ID# @ 5 =
+IF >MAINVIEW GREY2 !COLOR BFILL V)DISPLAY >DISPLAY THEN
+SAVE-OVERLAY ;
+CHK-MOV ( -- f )
+CONTEXT-ID# @ 1 5 WITHIN DUP NOT
+IF CTINIT " STANDING BY TO LAUNCH" .TTY THEN ;
+
+0 ( SHPMOV - SET-DESTINATION )
+10/04/85 ) ( SHPMOV - COME-HITHER )
+10/21/85)
+1
+2 V: KEYINC
+3
+4 : SET-DESTINATION ( n -- \ use cursor key to position cursor )
+5 (XYSSCAN) 500. KEYTIME D0 LKEYTIME DB D- D>
+6 KEYINC @ + 2* I MAX MAYSPEED MIN DUP KEYINC ! SWAP OVER
+7 * XABS @ + SYSRADIUS NEGATE 1- ?HYPER NOT + MAX
+8 249 *MAPSCALE * MIN XCRS !
+9 * YABS @ + SYSRADIUS NEGATE 1- ?HYPER NOT + MAX
+10 219 *MAPSCALE * MIN YCRS !
+11 FTRIG @ NULL 10*END DB D= OR
+12 IF NOT THEN FLY ;
+13
+14
+15
+
+HEAD: +NEST ( i -- ) T: 2DUP (COLLIDE) 1.5! NEST T;
+: COME-HITHER ( { x -- x' } )
+\ TCLR OFF
+\ BEGIN CONTEXT-ID# @ 3 = NOT WHILE UNNEST REPEAT
+CONTEXT-ID# @ 3 =
+IF #ASYS +NEST
+(SYSTEM) VAR>C IOPEN
+BEGIN INST-QTY @ 3 = NOT WHILE INEXT REPEAT
+CI CDROP ICLOSE +NEST
+*SHIP-CONFIG +NEST
+THEN ;
+\ WHITE TCLR ! ;
+0 ! SHPMOV INITIALIZERS
+1
+2 XABS @ XCRS ! YABS @ YCRS !
+3 'FLUX-ICON' 'FLUX-ICON'
+4 CCLR #SECS XC !CONTEXT)
+5 0 !HEADING HEADING OFF 3 CONTEXT-ID#
+6 XLDEST OFF YLDEST OFF
+7 NULL (COLLIDE) 1.5!
+
+0 ( SHPMOV ---------- OVERLAY SUFFIX ----------------------10/23/85)
+1 DISPOSE CLOSE-OVERLAY
+2 106 OVERLAY SHPMOV-DV
+3 SHPMOV-DV FORTH DEFINITIONS
+
+5 : MANEUVER ( -- \ do maneuver tasks)
+6 SHPMOV-DV SHPMOV-VOC CHK-MOV
+7 IF (GET-CX-AUX)
+8   'CLEANUP-MOV' 'SET-DESTINATION' 'SETUP-MOV DOTASKS
+9 THEN FTRIG OFF ;
+10 : SETUP-MOV ( -- ) SHPMOV-DV SHPMOV-VOC SETUP-MOV ;
+11 : GET-HAUX SHPMOV-DV SHPMOV-VOC (GET-AUX) ;
+12 : ov.MVS ( -- ) SHPMOV-DV SHPMOV-VOC .MVS ;
+13 : SJPORT ( -- ) SHPMOV-DV SHPMOV-VOC COME-HITHER ;
+14 \ SJPORT
+15 DV-CANCEL

@@ -22,3 +22,17 @@ extractinstance2
 extractplanets1
 extractplanetsdata1
 extractvessels1
+# --- WIP: local build artifacts & backups (added for analysis work) ---
+build/
+assets - Copy/
+assets - Copy - Copy/
+__dummy__
+/stdout
+/stderr
+*.spv
+*.obj
+*.exp
+*.pyc
+__pycache__/
+tools/planet_extract/
+src/pbr/shaders_inc/*.h
