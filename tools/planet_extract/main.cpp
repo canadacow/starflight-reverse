@@ -10,6 +10,7 @@
 #include <string.h>
 #include <time.h>
 #include <cstdarg>
+#include <string>
 
 #include "../../src/cpu/cpu.h"
 #include "../../src/emul/call.h"
@@ -79,17 +80,28 @@ static void SetupPlanet(int seed, unsigned sysoff, unsigned instoff, int orbit)
 static FILE* g_csv = nullptr;
 static void ReadPlanet(const PLANETENTRY& p)
 {
-    // PLSET-OV globals (proven): surftype, atmo, atmo-density, atmo-activity.
-    // Instance afields (mass/temp/minerals) are read separately via (PLANET).
-    Feed("PLSET-OV SURFTYPE C@ ATMO @ ATMO.DENSITY C@ ATMO.ACTIVITY @\n");
-    int surftype = Read16(regsp + 8);
-    int atmo     = Read16(regsp + 6);
-    int density  = Read16(regsp + 4);
-    int activity = (short)Read16(regsp + 2);
-    Pop(); Pop(); Pop(); Pop();
-    fprintf(g_csv, "%d,%d,%d,%d,0x%04x,%d,%d,%d,%d\n",
+    // Push the address of the current-planet record (PLSET-OV SURFTYPE points
+    // at PLAN-SURFTYPE), then read the whole PLANCOMP record straight from
+    // emulator memory. Offsets relative to the SURFTYPE byte (= record+1):
+    //   +0 surftype  +1..2 mass  +3 life  +8 min  +11..13 mineral1/2/3
+    //   +14 coldest  +15 warmest  +16..17 atmo-activity  +18 atmo-density
+    Feed("PLSET-OV SURFTYPE\n");
+    unsigned a = Read16(regsp + 2); Pop();
+    int surftype = Read8((unsigned short)(a + 0));
+    int mass     = Read16((unsigned short)(a + 1));
+    int life     = Read8((unsigned short)(a + 3));
+    int pmin     = Read8((unsigned short)(a + 8));
+    int m1       = Read8((unsigned short)(a + 11));
+    int m2       = Read8((unsigned short)(a + 12));
+    int m3       = Read8((unsigned short)(a + 13));
+    int coldest  = Read8((unsigned short)(a + 14));
+    int warmest  = Read8((unsigned short)(a + 15));
+    int activity = (short)Read16((unsigned short)(a + 16));
+    int density  = Read8((unsigned short)(a + 18));
+    fprintf(g_csv, "%d,%d,%d,%d,0x%04x,%d,%d,%d,%d,%d,%d,%d,%d,%d,%d\n",
             p.x, p.y, p.orbit, p.species, p.seed,
-            surftype, atmo, density, activity);
+            surftype, mass, life, pmin, coldest, warmest,
+            activity, density, m1, m2, m3);
     fflush(g_csv);
 }
 
@@ -112,7 +124,8 @@ int main(int argc, char** argv)
 
     // Full catalog: run the real SET-PLANET for every planet, dump CSV.
     g_csv = fopen("tools/planet_extract/_planets.csv", "w");
-    fprintf(g_csv, "x,y,orbit,species,seed,surftype,atmo,density,activity\n");
+    fprintf(g_csv, "x,y,orbit,species,seed,surftype,mass,life,min,"
+                   "coldest,warmest,activity,density,min1,min2,min3\n");
     fflush(g_csv);
 
     int n = 0, total = (int)planets.size();

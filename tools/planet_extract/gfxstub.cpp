@@ -23,14 +23,18 @@ uint16_t GraphicsGetKey() {
 }
 uint16_t GraphicsGetChar() { return GraphicsGetKey(); }
 
+// ---- captured text output (the analysis screen renders via these) -----
+#include <string>
+std::string g_textbuf;
+void GraphicsText(char* s, int n) { g_textbuf.append(s, n); }
+void GraphicsChar(unsigned char c) { g_textbuf.push_back((char)c); }
+void GraphicsCarriageReturn() { g_textbuf.push_back('\n'); }
+void GraphicsSetCursor(int, int) { g_textbuf.push_back(' '); }
+
 // ---- graphics no-ops --------------------------------------------------
 void GraphicsUpdate() {}
 void GraphicsMode(int) {}
 void GraphicsClear(int, uint32_t, int) {}
-void GraphicsText(char*, int) {}
-void GraphicsCarriageReturn() {}
-void GraphicsSetCursor(int, int) {}
-void GraphicsChar(unsigned char) {}
 void GraphicsLine(int, int, int, int, int, int, uint32_t) {}
 void GraphicsPixel(int, int, int, uint32_t, Rotoscope) {}
 void GraphicsPixelDirect(int, int, uint32_t, uint32_t, Rotoscope) {}
