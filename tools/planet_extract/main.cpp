@@ -85,8 +85,15 @@ static void ReadPlanet(const PLANETENTRY& p)
     // emulator memory. Offsets relative to the SURFTYPE byte (= record+1):
     //   +0 surftype  +1..2 mass  +3 life  +8 min  +11..13 mineral1/2/3
     //   +14 coldest  +15 warmest  +16..17 atmo-activity  +18 atmo-density
-    Feed("PLSET-OV SURFTYPE\n");
+    // NOTE: ATMO/HYDRO are RNG-rolled per scan (PLSET-OV WF18E via RRND from
+    // SUBATMO/TEMPATMO/INFATMO tables). A single read is one sample and does
+    // NOT reproduce the exact in-game roll (which depends on the full
+    // orbit->scan RRND sequence). Recorded for reference only; the colony
+    // GATE (oxygen/water) needs faithful RNG-flow replication to be exact.
+    Feed("PLSET-OV SURFTYPE\n");             // pushes addr of the live record
     unsigned a = Read16(regsp + 2); Pop();
+    int atmo  = Read16(0x542d);              // ATMO  global (0x542d) -- 1 sample
+    int hydro = Read16(0x5422);              // HYDRO global (0x5422) -- 1 sample
     int surftype = Read8((unsigned short)(a + 0));
     int mass     = Read16((unsigned short)(a + 1));
     int life     = Read8((unsigned short)(a + 3));
@@ -98,10 +105,10 @@ static void ReadPlanet(const PLANETENTRY& p)
     int warmest  = Read8((unsigned short)(a + 15));
     int activity = (short)Read16((unsigned short)(a + 16));
     int density  = Read8((unsigned short)(a + 18));
-    fprintf(g_csv, "%d,%d,%d,%d,0x%04x,%d,%d,%d,%d,%d,%d,%d,%d,%d,%d\n",
+    fprintf(g_csv, "%d,%d,%d,%d,0x%04x,%d,%d,%d,%d,%d,%d,%d,%d,%d,%d,%d,%d,%d\n",
             p.x, p.y, p.orbit, p.species, p.seed,
             surftype, mass, life, pmin, coldest, warmest,
-            activity, density, m1, m2, m3);
+            activity, density, atmo, hydro, m1, m2, m3);
     fflush(g_csv);
 }
 
@@ -125,7 +132,7 @@ int main(int argc, char** argv)
     // Full catalog: run the real SET-PLANET for every planet, dump CSV.
     g_csv = fopen("tools/planet_extract/_planets.csv", "w");
     fprintf(g_csv, "x,y,orbit,species,seed,surftype,mass,life,min,"
-                   "coldest,warmest,activity,density,min1,min2,min3\n");
+                   "coldest,warmest,activity,density,atmo,hydro,min1,min2,min3\n");
     fflush(g_csv);
 
     int n = 0, total = (int)planets.size();
