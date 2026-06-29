@@ -34,5 +34,9 @@ __dummy__
 *.exp
 *.pyc
 __pycache__/
-tools/planet_extract/
+tools/planet_extract/*.exe
+tools/planet_extract/*.dll
+tools/planet_extract/_*.txt
+tools/planet_extract/_*.log
+tools/planet_extract/_*.err
 src/pbr/shaders_inc/*.h

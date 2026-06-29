@@ -3286,9 +3286,13 @@ enum RETURNCODE Call(unsigned short addr, unsigned short bx)
         case 0x25D7: // "KEY" read keyboard endless loop, executed by "0x17B7"
         {
             uint16_t key = GraphicsGetKey();
+            // Headless drivers (tools/planet_extract) return 0xFFFF when no
+            // input is queued: rewind regsi so KEY re-executes on the next
+            // Step (keeps FORTH state consistent) and propagate CHARINPUT up
+            // to the driver. Real GraphicsGetKey blocks and never returns
+            // 0xFFFF, so this branch is inert in the normal build.
+            if (key == 0xFFFF) { regsi -= 2; return CHARINPUT; }
             Push(key);
-
-            printf("KEY %u\n", key);
 
             /*
             // 1. either low byte ascii, high byte 0

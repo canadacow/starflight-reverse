@@ -1,0 +1,7 @@
+#ifndef COMMON_PCH_H
+#define COMMON_PCH_H
+// Lean stub: the real common.pch pulls Magnum + cereal + spline (graphics
+// hell). Nothing we compile (call.cpp / graphics.h types) actually uses
+// those, so an empty PCH lets graphics.h provide its plain-struct types
+// without dragging the renderer in.
+#endif // COMMON_PCH_H
