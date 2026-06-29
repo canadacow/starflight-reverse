@@ -14,6 +14,7 @@
 #include "../../src/cpu/cpu.h"
 #include "../../src/emul/call.h"
 #include "../../src/patch/patch.h"
+#include "starsystem.h"     // planets[] catalog (seed/system/orbit per planet)
 
 // --- live, flushed heartbeat so progress is visible WITHOUT blocking the
 //     shell: tail tools/planet_extract/_progress.txt in another window.
@@ -34,17 +35,20 @@ static void HB(const char* fmt, ...)
 extern void GraphicsPushKey(uint16_t);  // gfxstub: enqueue a key
 
 // Drive the FORTH until KEY-on-empty returns CHARINPUT (input drained), it
-// dies, or it hits the wall-clock cap (so it can NEVER silently hang).
+// dies, or a SINGLE command exceeds the per-call watchdog (so it can never
+// silently hang, even across the long 811-planet run).
 static void Continue()
 {
+    clock_t t0 = clock();
     for (long long n = 0; ; n++)
     {
         enum RETURNCODE ret = Step();
         if (ret == ERROR) { HB("emu ERROR at step %lld", n); exit(1); }
         if (ret != OK && ret != EXIT) return;   // CHARINPUT/STOP: wants input
-        if (n && (n % 2'000'000 == 0)) HB("  ...%lldM steps", n / 1'000'000);
-        if ((n & 0x3FFFF) == 0 && time(nullptr) - g_start > 5) {
-            HB("WALL-CLOCK 5s -- aborting (stuck at last marker above)"); exit(2);
+        if ((n & 0x3FFFF) == 0 &&
+            (double)(clock() - t0) / CLOCKS_PER_SEC > 4.0) {
+            HB("WATCHDOG: one command >4s -- aborting (stuck at marker above)");
+            exit(2);
         }
     }
 }
@@ -70,13 +74,23 @@ static void SetupPlanet(int seed, unsigned sysoff, unsigned instoff, int orbit)
     Feed("SET-PLANET\n");                                       HB("  SET-PLANET ran");
 }
 
-static void ReadAtmosphere(int idx)
+// Push N planet attributes via PLSET-OV; stack top is at regsp+2, so the
+// i-th pushed value (0-based) is at regsp + 2*(N-i).
+static FILE* g_csv = nullptr;
+static void ReadPlanet(const PLANETENTRY& p)
 {
-    // pushes: SURFTYPE, ATMO, ATMO.DENSITY, ATMO.ACTIVITY
+    // PLSET-OV globals (proven): surftype, atmo, atmo-density, atmo-activity.
+    // Instance afields (mass/temp/minerals) are read separately via (PLANET).
     Feed("PLSET-OV SURFTYPE C@ ATMO @ ATMO.DENSITY C@ ATMO.ACTIVITY @\n");
-    HB("planet %d  surftype=%d atmo=%d density=%d activity=%d", idx,
-       Read16(regsp + 8), Read16(regsp + 6), Read16(regsp + 4), Read16(regsp + 2));
+    int surftype = Read16(regsp + 8);
+    int atmo     = Read16(regsp + 6);
+    int density  = Read16(regsp + 4);
+    int activity = (short)Read16(regsp + 2);
     Pop(); Pop(); Pop(); Pop();
+    fprintf(g_csv, "%d,%d,%d,%d,0x%04x,%d,%d,%d,%d\n",
+            p.x, p.y, p.orbit, p.species, p.seed,
+            surftype, atmo, density, activity);
+    fflush(g_csv);
 }
 
 int main(int argc, char** argv)
@@ -96,9 +110,24 @@ int main(int argc, char** argv)
     Feed("MOUNTA\nLDFONTS\n");                 HB("after MOUNTA/LDFONTS");
     Feed("GAME-OV\nMOUNTB\n?EGA ON\nGDE\n");   HB("after GAME-OV/MOUNTB/EGA/GDE -- BOOT OK");
 
-    // smoke test: Heaven = 145,107 orbit 4, inst 0x1655, sys 0x1621, seed 0x0057
-    SetupPlanet(0x0057, 0x1621, 0x1655, 4);    HB("after SET-PLANET");
-    ReadAtmosphere(0);
-    HB("DONE");
+    // Full catalog: run the real SET-PLANET for every planet, dump CSV.
+    g_csv = fopen("tools/planet_extract/_planets.csv", "w");
+    fprintf(g_csv, "x,y,orbit,species,seed,surftype,atmo,density,activity\n");
+    fflush(g_csv);
+
+    int n = 0, total = (int)planets.size();
+    int limit = (argc > 1) ? atoi(argv[1]) : 0;   // 0 = all
+    HB("looping %d planets%s...", total, limit ? " (LIMITED)" : "");
+    for (const auto& kv : planets)
+    {
+        const PLANETENTRY& p = kv.second;
+        SetupPlanet(p.seed, (unsigned)p.starsystemoffset,
+                    (unsigned)p.instanceoffset, p.orbit);
+        ReadPlanet(p);
+        if (++n % 50 == 0) HB("  %d/%d planets", n, total);
+        if (limit && n >= limit) break;
+    }
+    fclose(g_csv);
+    HB("DONE: %d planets -> _planets.csv", n);
     return 0;
 }

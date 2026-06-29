@@ -40,3 +40,4 @@ tools/planet_extract/_*.txt
 tools/planet_extract/_*.log
 tools/planet_extract/_*.err
 src/pbr/shaders_inc/*.h
+tools/planet_extract/_*.csv
