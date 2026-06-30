@@ -1342,75 +1342,18 @@ enum RETURNCODE Call(unsigned short addr, unsigned short bx)
         }
     }
 
-    const char* baseOverlay = "";
-    const char* baseWord = "";
-    const char* overlayName = baseOverlay;
-    const char* wordName = baseWord;
-    uint16_t    wordValue = 0;
-
+    // Per-word overlay name (cheap array lookups) is still needed by the
+    // correctness special-cases below (overlayName == "COMBAT-OV", etc.).
+    //
+    // PERF: the former per-word instrumentation here ran on EVERY executed
+    // FORTH word and dominated runtime -- FindWordCanFail() does a dictionary
+    // STRING search per word, plus a WordTracker (std::string + deque
+    // push/pop) and three high_resolution_clock::now() calls whose delta was
+    // never read. All of it was debug-only (every printf was commented out),
+    // so it's removed. This is what made the headless extractor ~20x slow.
+    const char* overlayName = "";
     int ovidx = GetOverlayIndex(Read16(0x55a5), &overlayName);
-    wordName = FindWordCanFail(bx + 2, ovidx, true);
     overlayName = GetOverlayName(ovidx);
-    wordValue = bx + 2;
-
-    struct WordTime
-    {
-        std::string word;
-        std::chrono::high_resolution_clock::time_point start;
-    };
-
-    static std::deque<WordTime> wordDeque;
-    struct WordTracker
-    {
-        WordTracker(const std::string& word)
-        {
-            wordDeque.push_back({word, std::chrono::high_resolution_clock::now()});
-
-            if(frameSync.maneuvering)
-            {
-                if (word == "?TERMINAL")
-                {
-                    uint32_t keytimeLow = (int32_t)Read16(0x6174);
-                    uint32_t keytimeHigh = (int32_t)Read16(0x6172);
-
-                    uint32_t keytime = keytimeHigh << 16 | keytimeLow;
-
-                    auto now = std::chrono::high_resolution_clock::now();
-                    auto millis = std::chrono::duration_cast<std::chrono::milliseconds>(now.time_since_epoch()).count();
-
-                    //printf("?TERMINAL delta keytime %lu\n", (uint32_t)(millis - keytime));
-                }
-            }
-        }
-        ~WordTracker()
-        {
-            if(frameSync.maneuvering)
-            {
-                auto end = std::chrono::high_resolution_clock::now();
-                auto time = std::chrono::duration_cast<std::chrono::microseconds>(end - wordDeque.back().start);
-
-                if(time.count() > 10 && s_disableForthMeasurements.size() == 0)
-                {
-                    std::string penultimateWordInfo = "";
-                    if(wordDeque.size() > 1)
-                    {
-                        const auto& penultimateWord = wordDeque.at(wordDeque.size() - 2);
-                        auto penultimateTime = std::chrono::duration_cast<std::chrono::microseconds>(end - penultimateWord.start);
-                        penultimateWordInfo = "Penultimate Word: " + penultimateWord.word + ", Time Spent: " + std::to_string((uint64_t)penultimateTime.count()) + " us ";
-                    }
-                    //printf("%sPop Word: %s, Time Spent: %llu us \n", penultimateWordInfo.c_str(), wordDeque.back().word.c_str(), (uint64_t)time.count());
-                }
-            }
-            wordDeque.pop_back();
-        }
-    };
-    WordTracker tracker(wordName);
-
-    static auto lastTime = std::chrono::high_resolution_clock::now();
-    auto currentTime = std::chrono::high_resolution_clock::now();
-    auto duration = std::chrono::duration_cast<std::chrono::microseconds>(currentTime - lastTime);
-
-    lastTime = currentTime;
 
     {
         frameSync.gameContext = Read16(0x5a5c);
