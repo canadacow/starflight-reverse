@@ -85,15 +85,15 @@ static void ReadPlanet(const PLANETENTRY& p)
     // emulator memory. Offsets relative to the SURFTYPE byte (= record+1):
     //   +0 surftype  +1..2 mass  +3 life  +8 min  +11..13 mineral1/2/3
     //   +14 coldest  +15 warmest  +16..17 atmo-activity  +18 atmo-density
-    // NOTE: ATMO/HYDRO are RNG-rolled per scan (PLSET-OV WF18E via RRND from
-    // SUBATMO/TEMPATMO/INFATMO tables). A single read is one sample and does
-    // NOT reproduce the exact in-game roll (which depends on the full
-    // orbit->scan RRND sequence). Recorded for reference only; the colony
-    // GATE (oxygen/water) needs faithful RNG-flow replication to be exact.
+    // PLAN-RUL deterministically derives ATMO/HYDRO: it seeds the RNG from the
+    // system X,Y (WED8E !XYSEED) then sets them from stored fields (life>0 ->
+    // HYDRO=5; Earth-type -> HYDRO=5/ATMO=15; else surftype/atmo-density). This
+    // is exactly what the colony EVAL reads, and it's reproducible per planet.
+    Feed("PLSET-OV PLAN-RUL\n");
     Feed("PLSET-OV SURFTYPE\n");             // pushes addr of the live record
     unsigned a = Read16(regsp + 2); Pop();
-    int atmo  = Read16(0x542d);              // ATMO  global (0x542d) -- 1 sample
-    int hydro = Read16(0x5422);              // HYDRO global (0x5422) -- 1 sample
+    int atmo  = Read16(0x542d);              // ATMO  global (0x542d)
+    int hydro = Read16(0x5422);              // HYDRO global (0x5422)
     int surftype = Read8((unsigned short)(a + 0));
     int mass     = Read16((unsigned short)(a + 1));
     int life     = Read8((unsigned short)(a + 3));
