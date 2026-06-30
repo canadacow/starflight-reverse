@@ -12,7 +12,7 @@ echo Building in: %CD%
 set STUBS=tools\planet_extract\stubs
 set VCPKG=vcpkg\installed\x64-windows
 
-cl /nologo /TP /std:c++20 /EHsc /O2 /DSTARFLT1 ^
+cl /nologo /TP /std:c++20 /EHsc /O2 /DSTARFLT1 /DNDEBUG ^
   /I %STUBS% ^
   /I src\emul /I src\cpu /I src\disasOV /I src\util /I src\tts /I src\patch ^
   /I %VCPKG%\include ^

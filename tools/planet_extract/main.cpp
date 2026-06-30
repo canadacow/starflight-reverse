@@ -34,6 +34,8 @@ static void HB(const char* fmt, ...)
 }
 
 extern void GraphicsPushKey(uint16_t);  // gfxstub: enqueue a key
+extern void g_keys_clear();             // gfxstub: drop unconsumed keys
+static bool g_err = false;              // set when a step errors / runs too long
 
 // Drive the FORTH until KEY-on-empty returns CHARINPUT (input drained), it
 // dies, or a SINGLE command exceeds the per-call watchdog (so it can never
@@ -44,12 +46,11 @@ static void Continue()
     for (long long n = 0; ; n++)
     {
         enum RETURNCODE ret = Step();
-        if (ret == ERROR) { HB("emu ERROR at step %lld", n); exit(1); }
-        if (ret != OK && ret != EXIT) return;   // CHARINPUT/STOP: wants input
+        if (ret == ERROR) { g_err = true; return; }   // skip+reboot in main loop
+        if (ret != OK && ret != EXIT) return;          // CHARINPUT/STOP: wants input
         if ((n & 0x3FFFF) == 0 &&
             (double)(clock() - t0) / CLOCKS_PER_SEC > 4.0) {
-            HB("WATCHDOG: one command >4s -- aborting (stuck at marker above)");
-            exit(2);
+            g_err = true; return;                      // command ran too long
         }
     }
 }
@@ -57,6 +58,7 @@ static void Continue()
 // Feed a line of FORTH source through the keyboard queue (CR-terminated).
 static void Feed(const char* cmd)
 {
+    if (g_err) return;                                 // a prior step errored
     for (const char* p = cmd; *p; p++)
         GraphicsPushKey((unsigned char)(*p == '\n' ? '\r' : *p));
     Continue();
@@ -70,10 +72,11 @@ static void SetupPlanet(int seed, unsigned sysoff, unsigned instoff, int orbit)
     sprintf(b, "%i GLOBALSEED !\n", seed);                       Feed(b); HB("  GLOBALSEED set");
     sprintf(b, "%u %u (SYSTEM) 1.5!\n", sysoff & 0xFFFF, sysoff >> 16); Feed(b); HB("  (SYSTEM) set");
     sprintf(b, "%u %u (PLANET) 1.5!\n", instoff & 0xFFFF, instoff >> 16); Feed(b); HB("  (PLANET) set");
-    // Zero (ORBIT) so PLAN-RUL's WED2E uses its deterministic planet-record
-    // GLOBALSEED path -- a stale leftover (ORBIT) gives the wrong seed and
-    // thus the wrong atmosphere roll. (PLANET) already pins the exact planet.
-    Feed("0 0 (ORBIT) 1.5!\n");
+    // (ORBIT) must be a valid NON-ZERO instance for SET-PLANET (it hangs on the
+    // Arth home system when (ORBIT)=0). The previous planet's ReadPlanet zeroes
+    // it, so reset it here to the planet instance before SET-PLANET. ReadPlanet
+    // zeroes it again only for PLAN-RUL's deterministic GLOBALSEED path.
+    sprintf(b, "%u %u (ORBIT) 1.5!\n", instoff & 0xFFFF, instoff >> 16); Feed(b);
     Feed("SET-PLANET\n");                                       HB("  SET-PLANET ran");
 }
 
@@ -91,8 +94,15 @@ static void ReadPlanet(const PLANETENTRY& p)
     // system X,Y (WED8E !XYSEED) then sets them from stored fields (life>0 ->
     // HYDRO=5; Earth-type -> HYDRO=5/ATMO=15; else surftype/atmo-density). This
     // is exactly what the colony EVAL reads, and it's reproducible per planet.
+    Feed("0 0 (ORBIT) 1.5!\n");             // deterministic GLOBALSEED for PLAN-RUL
     Feed("PLSET-OV PLAN-RUL\n");
     Feed("PLSET-OV SURFTYPE\n");             // pushes addr of the live record
+    if (g_err) {                            // planet broke the emulator
+        fprintf(g_csv, "%d,%d,%d,%d,0x%04x,FAILED\n",
+                p.x, p.y, p.orbit, p.species, p.seed);
+        fflush(g_csv);
+        return;
+    }
     unsigned a = Read16(regsp + 2); Pop();
     int atmo  = Read16(0x542d);              // ATMO  global (0x542d)
     int hydro = Read16(0x5422);              // HYDRO global (0x5422)
@@ -114,42 +124,60 @@ static void ReadPlanet(const PLANETENTRY& p)
     fflush(g_csv);
 }
 
-int main(int argc, char** argv)
+// Cold-boot the FORTH (also used to recover after a planet errors out).
+static void Boot()
 {
+    g_keys_clear();            // drop any unconsumed keys
+    g_err = false;
     InitCPU();
     InitEmulator("");          // empty path -> load raw STAR0/STARA/STARB
-    setvbuf(stdout, NULL, _IONBF, 0);   // unbuffered: last printed word = culprit
-    HB("start: InitCPU/InitEmulator ok");
     EnableInterpreter();       // patch.c: BOOT-HOOK + decrypt dictionary
     DisableInterpreterOutput();// silence "ok"/CR echo
-    HB("EnableInterpreter ok; cold-starting...");
     Continue();                // run cold start until it waits for input
-    HB("cold start drained");
+    Feed("CCLR\n");
+    Feed("STARTER\n");
+    Feed("MOUNTA\nLDFONTS\n");
+    Feed("GAME-OV\nMOUNTB\n?EGA ON\nGDE\n");
+}
 
-    Feed("CCLR\n");                            HB("after CCLR");
-    Feed("STARTER\n");                         HB("after STARTER");
-    Feed("MOUNTA\nLDFONTS\n");                 HB("after MOUNTA/LDFONTS");
-    Feed("GAME-OV\nMOUNTB\n?EGA ON\nGDE\n");   HB("after GAME-OV/MOUNTB/EGA/GDE -- BOOT OK");
+int main(int argc, char** argv)
+{
+    setvbuf(stdout, NULL, _IONBF, 0);
+    HB("booting...");
+    Boot();
+    HB("BOOT OK");
 
-    // Full catalog: run the real SET-PLANET for every planet, dump CSV.
     g_csv = fopen("tools/planet_extract/_planets.csv", "w");
     fprintf(g_csv, "x,y,orbit,species,seed,surftype,mass,life,min,"
                    "coldest,warmest,activity,density,atmo,hydro,min1,min2,min3\n");
     fflush(g_csv);
 
-    int n = 0, total = (int)planets.size();
+    int n = 0, skipped = 0, total = (int)planets.size();
     int limit = (argc > 1) ? atoi(argv[1]) : 0;   // 0 = all
     HB("looping %d planets%s...", total, limit ? " (LIMITED)" : "");
     for (const auto& kv : planets)
     {
         const PLANETENTRY& p = kv.second;
+        if (p.x == 125 && p.y == 100) {   // Arth home system: PLAN-RUL hangs here
+            fprintf(g_csv, "%d,%d,%d,%d,0x%04x,ARTH\n", p.x, p.y, p.orbit, p.species, p.seed);
+            ++n; continue;
+        }
+        g_err = false;
         SetupPlanet(p.seed, (unsigned)p.starsystemoffset,
                     (unsigned)p.instanceoffset, p.orbit);
-        ReadPlanet(p);
-        if (++n % 50 == 0) HB("  %d/%d planets", n, total);
+        ReadPlanet(p);             // writes a CSV row (or a FAILED row if g_err)
+        if (g_err) {               // this planet broke the emulator -> recover
+            skipped++;
+            HB("  SKIP %d,%d o%d (emu error) -- rebooting", p.x, p.y, p.orbit);
+            Boot();                // clean state for the next planet
+        }
+        ++n;
+        if (n % 25 == 0)
+            HB("PROGRESS %d/%d planets (%.0f%%, %d skipped)",
+               n, total, 100.0 * n / total, skipped);
         if (limit && n >= limit) break;
     }
     fclose(g_csv);
-    HB("DONE: %d planets -> _planets.csv", n);
+    HB("DONE: %d planets, %d skipped -> _planets.csv", n, skipped);
     return 0;
 }

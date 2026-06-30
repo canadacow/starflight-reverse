@@ -16,6 +16,7 @@
 static std::deque<uint16_t> g_keys;
 
 void GraphicsPushKey(uint16_t k) { g_keys.push_back(k); }
+void g_keys_clear() { g_keys.clear(); }
 bool GraphicsHasKey() { return !g_keys.empty(); }
 uint16_t GraphicsGetKey() {
     if (g_keys.empty()) return 0xFFFF;   // sentinel: KEY case rewinds + returns CHARINPUT
