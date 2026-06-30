@@ -41,3 +41,8 @@ tools/planet_extract/_*.log
 tools/planet_extract/_*.err
 src/pbr/shaders_inc/*.h
 tools/planet_extract/_*.csv
+tools/planet_extract/.vs/
+tools/planet_extract/obj/
+tools/planet_extract/*.ilk
+tools/planet_extract/*.pdb
+tools/planet_extract/*.vcxproj.user

@@ -1,0 +1,78 @@
+<?xml version="1.0" encoding="utf-8"?>
+<Project DefaultTargets="Build" xmlns="http://schemas.microsoft.com/developer/msbuild/2003">
+  <!-- Standalone VS project for the lean headless planet extractor, mirroring
+       build.bat exactly (same sources/includes/libs/defines). Open the .sln,
+       pick RelWithDebInfo|x64 (optimized + symbols), then Debug > Performance
+       Profiler (CPU Usage or Instrumentation). $(RepoRoot) = ..\.. -->
+  <ItemGroup Label="ProjectConfigurations">
+    <ProjectConfiguration Include="Debug|x64"><Configuration>Debug</Configuration><Platform>x64</Platform></ProjectConfiguration>
+    <ProjectConfiguration Include="RelWithDebInfo|x64"><Configuration>RelWithDebInfo</Configuration><Platform>x64</Platform></ProjectConfiguration>
+  </ItemGroup>
+
+  <PropertyGroup Label="Globals">
+    <VCProjectVersion>17.0</VCProjectVersion>
+    <ProjectGuid>{B7A1E000-0000-4000-8000-000000000001}</ProjectGuid>
+    <RootNamespace>planet_extract</RootNamespace>
+    <WindowsTargetPlatformVersion>10.0</WindowsTargetPlatformVersion>
+    <RepoRoot>$(MSBuildProjectDirectory)\..\..</RepoRoot>
+  </PropertyGroup>
+
+  <Import Project="$(VCTargetsPath)\Microsoft.Cpp.Default.props" />
+
+  <PropertyGroup Condition="'$(Configuration)'=='Debug'" Label="Configuration">
+    <ConfigurationType>Application</ConfigurationType>
+    <PlatformToolset>v143</PlatformToolset>
+    <UseDebugLibraries>true</UseDebugLibraries>
+  </PropertyGroup>
+  <PropertyGroup Condition="'$(Configuration)'=='RelWithDebInfo'" Label="Configuration">
+    <ConfigurationType>Application</ConfigurationType>
+    <PlatformToolset>v143</PlatformToolset>
+    <UseDebugLibraries>false</UseDebugLibraries>
+    <WholeProgramOptimization>false</WholeProgramOptimization>
+  </PropertyGroup>
+
+  <Import Project="$(VCTargetsPath)\Microsoft.Cpp.props" />
+
+  <PropertyGroup>
+    <OutDir>$(MSBuildProjectDirectory)\</OutDir>
+    <IntDir>$(MSBuildProjectDirectory)\obj\$(Configuration)\</IntDir>
+    <TargetName>planet_extract</TargetName>
+    <!-- run from repo root so it finds starflt1-in/*.com and writes _progress.txt -->
+    <LocalDebuggerWorkingDirectory>$(RepoRoot)</LocalDebuggerWorkingDirectory>
+  </PropertyGroup>
+
+  <ItemDefinitionGroup>
+    <ClCompile>
+      <LanguageStandard>stdcpp20</LanguageStandard>
+      <CompileAs>CompileAsCpp</CompileAs>            <!-- /TP -->
+      <ExceptionHandling>Sync</ExceptionHandling>     <!-- /EHsc -->
+      <PreprocessorDefinitions>STARFLT1;_CRT_SECURE_NO_WARNINGS;%(PreprocessorDefinitions)</PreprocessorDefinitions>
+      <AdditionalIncludeDirectories>$(MSBuildProjectDirectory)\stubs;$(RepoRoot)\src\emul;$(RepoRoot)\src\cpu;$(RepoRoot)\src\disasOV;$(RepoRoot)\src\util;$(RepoRoot)\src\tts;$(RepoRoot)\src\patch;$(RepoRoot)\vcpkg\installed\x64-windows\include;%(AdditionalIncludeDirectories)</AdditionalIncludeDirectories>
+      <DebugInformationFormat>ProgramDatabase</DebugInformationFormat>  <!-- /Zi : symbols for the profiler -->
+      <Optimization Condition="'$(Configuration)'=='RelWithDebInfo'">MaxSpeed</Optimization> <!-- /O2 -->
+      <Optimization Condition="'$(Configuration)'=='Debug'">Disabled</Optimization>
+      <BasicRuntimeChecks Condition="'$(Configuration)'=='Debug'">Default</BasicRuntimeChecks>
+    </ClCompile>
+    <Link>
+      <SubSystem>Console</SubSystem>
+      <GenerateDebugInformation>true</GenerateDebugInformation>
+      <AdditionalDependencies>$(RepoRoot)\vcpkg\installed\x64-windows\lib\xxhash.lib;$(RepoRoot)\vcpkg\installed\x64-windows\lib\zstd.lib;%(AdditionalDependencies)</AdditionalDependencies>
+    </Link>
+  </ItemDefinitionGroup>
+
+  <ItemGroup>
+    <ClCompile Include="$(MSBuildProjectDirectory)\main.cpp" />
+    <ClCompile Include="$(MSBuildProjectDirectory)\gfxstub.cpp" />
+    <ClCompile Include="$(RepoRoot)\src\emul\call.cpp" />
+    <ClCompile Include="$(RepoRoot)\src\cpu\cpu.cpp" />
+    <ClCompile Include="$(RepoRoot)\src\cpu\8086emu.cpp" />
+    <ClCompile Include="$(RepoRoot)\src\emul\callstack.c" />
+    <ClCompile Include="$(RepoRoot)\src\emul\findword.cpp" />
+    <ClCompile Include="$(RepoRoot)\src\disasOV\global.c" />
+    <ClCompile Include="$(RepoRoot)\src\emul\fract.cpp" />
+    <ClCompile Include="$(RepoRoot)\src\util\lodepng.cpp" />
+    <ClCompile Include="$(RepoRoot)\src\patch\patch.c" />
+  </ItemGroup>
+
+  <Import Project="$(VCTargetsPath)\Microsoft.Cpp.targets" />
+</Project>
