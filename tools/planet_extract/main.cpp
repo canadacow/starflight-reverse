@@ -70,8 +70,10 @@ static void SetupPlanet(int seed, unsigned sysoff, unsigned instoff, int orbit)
     sprintf(b, "%i GLOBALSEED !\n", seed);                       Feed(b); HB("  GLOBALSEED set");
     sprintf(b, "%u %u (SYSTEM) 1.5!\n", sysoff & 0xFFFF, sysoff >> 16); Feed(b); HB("  (SYSTEM) set");
     sprintf(b, "%u %u (PLANET) 1.5!\n", instoff & 0xFFFF, instoff >> 16); Feed(b); HB("  (PLANET) set");
-    // (ORBIT) fiddling from the old source used a stale hardcoded instance
-    // addr; (PLANET) already pins the exact planet, so try SET-PLANET alone.
+    // Zero (ORBIT) so PLAN-RUL's WED2E uses its deterministic planet-record
+    // GLOBALSEED path -- a stale leftover (ORBIT) gives the wrong seed and
+    // thus the wrong atmosphere roll. (PLANET) already pins the exact planet.
+    Feed("0 0 (ORBIT) 1.5!\n");
     Feed("SET-PLANET\n");                                       HB("  SET-PLANET ran");
 }
 
