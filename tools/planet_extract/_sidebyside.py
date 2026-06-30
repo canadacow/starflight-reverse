@@ -37,6 +37,8 @@ def pn2slot(xy, pn):
 rows = {}
 with open(ROOT / "tools/planet_extract/_planets.csv") as f:
     for r in csv.DictReader(f):
+        if r["surftype"] in (None, "", "ARTH", "FAILED"):
+            continue   # placeholder rows (Arth home system / errored planets)
         rows[(int(r["x"]), int(r["y"]), int(r["orbit"]))] = {
             k: int(r[k], 0) for k in ("surftype","mass","life","min","coldest",
             "warmest","activity","density","atmo","hydro")}
@@ -58,31 +60,32 @@ def slot_to_pn(xy, slot):
     s = slots(xy)
     return s.index(slot)+1 if slot in s else 0
 
-# ---- SIDE BY SIDE table
-print(f"{'PLANET (x,y Pn)':<16} {'CHEAT $':>8} {'OUR $':>8}  {'MATCH':<6}  why")
-print("-"*70)
-agree_pay = 0; gate_miss = 0
+# ---- SIDE BY SIDE table with computed planet values
+SURF = {1:"gas",2:"watr",3:"froz",4:"molt",5:"rock"}
+TEMP = {0:"sfrz",1:"artc",2:"temp",3:"trop",4:"sear",5:"furn"}
+hdr = (f"{'PLANET':<11}{'CHEAT$':>7}{'OURS$':>7} {'M':<5}|"
+       f"{'surf':>5}{'grav':>6}{'lo':>5}{'hi':>5}{'wx':>3}{'O2?':>4}{'H2O?':>5}"
+       f"{'life':>5}{'min':>4}")
+print(hdr); print("-"*len(hdr))
+agree = mism = 0
 for (x,y,pn),(pay,guard) in sorted(sheet.items()):
-    slot = pn2slot((x,y), pn)
-    d = rows.get((x,y,slot))
-    label = f"{'*' if guard else ' '}{x},{y} P{pn}"
+    d = rows.get((x,y,pn2slot((x,y),pn)))
+    label = f"{'*' if guard else ' '}{x},{y}P{pn}"
     if d is None:
-        print(f"{label:<16} {pay:>8} {'--':>8}  {'NODATA':<6}"); continue
+        print(f"{label:<11}{pay:>7}{'--':>7} {'NODATA':<5}"); continue
     mine = evaluate(d)
-    if mine is None:
-        gate_miss += 1
-        nm = []
-        if d["coldest"]>3: nm.append("hot")
-        if d["warmest"]<2: nm.append("cold")
-        if d["mass"]>200: nm.append("grav")
-        if d["activity"]>2: nm.append("storm")
-        if not ((15<=d["atmo"]<17) or d["hydro"]==2): nm.append("O2")
-        if not (d["hydro"]==5 or d["atmo"]==21): nm.append("H2O")
-        print(f"{label:<16} {pay:>8} {'(uninhb)':>8}  {'gate':<6}  fails {','.join(nm)} (atmo={d['atmo']} hydro={d['hydro']})")
-    else:
-        m = "EXACT" if mine == pay else f"off {mine-pay:+}"
-        if mine == pay: agree_pay += 1
-        print(f"{label:<16} {pay:>8} {mine:>8}  {m:<6}")
-print("-"*70)
-print(f"payout EXACT where we agree habitable: {agree_pay}/{len(sheet)}   "
-      f"gate misses (we call uninhabitable): {gate_miss}/{len(sheet)}")
+    ours = mine if mine is not None else 0
+    match = "OK" if mine == pay else ("UNINH" if mine is None else f"{mine-pay:+}")
+    if mine == pay: agree += 1
+    else: mism += 1
+    o2  = "yes" if ((15<=d["atmo"]<17) or d["hydro"]==2) else "NO"
+    h2o = "yes" if (d["hydro"]==5 or d["atmo"]==21) else "NO"
+    grav = d["mass"]/100.0   # mass 100 ~= 1.0 g
+    print(f"{label:<11}{pay:>7}{ours:>7} {match:<5}|"
+          f"{SURF.get(d['surftype'],'?'):>5}{grav:>5.1f}g"
+          f"{TEMP.get(d['coldest'],'?'):>5}{TEMP.get(d['warmest'],'?'):>5}"
+          f"{d['activity']:>3}{o2:>4}{h2o:>5}{d['life']:>5}{d['min']:>4}")
+print("-"*len(hdr))
+print(f"payouts EXACT: {agree}/{len(sheet)}   mismatches: {mism}/{len(sheet)}")
+print("legend: M=match  surf(watr/froz/rock/gas/molt)  grav=mass/100  "
+      "lo/hi=cold/warm temp band  wx=weather activity  O2/H2O=oxygen/water gate")

@@ -45,6 +45,8 @@ def pn_to_slot(xy, pn):
 rows = {}
 with open(ROOT / "tools/planet_extract/_planets.csv") as f:
     for r in csv.DictReader(f):
+        if r["surftype"] in (None, "", "ARTH", "FAILED"):
+            continue   # placeholder rows (Arth home system / errored planets)
         key = (int(r["x"]), int(r["y"]), int(r["orbit"]))
         rows[key] = {k: int(r[k], 0) for k in
                      ("surftype","mass","life","min","coldest","warmest",
