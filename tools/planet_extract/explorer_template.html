@@ -1,0 +1,418 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Starflight Galaxy Explorer</title>
+<script src="https://cdn.jsdelivr.net/npm/pixi.js@7.4.2/dist/pixi.min.js"></script>
+<style>
+  :root{
+    --bg:#05060f; --panel:#0c0f22; --panel2:#111634; --edge:#20264a;
+    --ink:#cfe0ff; --dim:#7f8dbf; --accent:#4f97e6; --hot:#ffd24a;
+  }
+  *{box-sizing:border-box}
+  html,body{margin:0;height:100%;background:var(--bg);color:var(--ink);
+    font:13px/1.4 "Segoe UI",system-ui,sans-serif;overflow:hidden}
+  #app{display:grid;grid-template-columns:280px 1fr 380px;height:100vh}
+  .col{min-height:0;display:flex;flex-direction:column}
+  .col.left{border-right:1px solid var(--edge);background:var(--panel)}
+  .col.right{border-left:1px solid var(--edge);background:var(--panel)}
+  header{padding:10px 12px;border-bottom:1px solid var(--edge)}
+  header h1{margin:0;font-size:14px;letter-spacing:.08em;color:#dfe8ff;font-weight:600}
+  header .sub{color:var(--dim);font-size:11px;margin-top:2px}
+  /* search + list */
+  .search{padding:8px 10px;border-bottom:1px solid var(--edge)}
+  .search input{width:100%;padding:7px 9px;border-radius:7px;border:1px solid var(--edge);
+    background:#080b1c;color:var(--ink);outline:none}
+  .search input:focus{border-color:var(--accent)}
+  #list{flex:1;overflow:auto;padding:4px}
+  .row{padding:5px 8px;border-radius:6px;cursor:pointer;display:flex;gap:8px;
+    align-items:center;font-size:12px}
+  .row:hover{background:var(--panel2)}
+  .row.sel{background:#1b2a55;outline:1px solid var(--accent)}
+  .row .sw{width:9px;height:9px;border-radius:2px;flex:none}
+  .row .co{color:var(--dim);flex:none;width:74px}
+  .row .tag{color:var(--dim);margin-left:auto;font-size:11px}
+  /* center map */
+  .col.center{position:relative;background:#04040f}
+  #stage{position:absolute;inset:0}
+  .hint{position:absolute;left:10px;top:8px;color:#6f7fb0;font-size:11px;
+    pointer-events:none;text-shadow:0 1px 3px #000}
+  .badge{position:absolute;right:10px;top:8px;color:#6f7fb0;font-size:11px;
+    pointer-events:none;text-align:right;text-shadow:0 1px 3px #000}
+  .backbtn{position:absolute;left:10px;bottom:10px;padding:6px 12px;border-radius:8px;
+    background:var(--panel2);border:1px solid var(--edge);color:var(--ink);cursor:pointer;
+    display:none;font-size:12px}
+  .backbtn:hover{border-color:var(--accent)}
+  .backbtn.show{display:block}
+  /* right: surface + info */
+  .sec{padding:10px 12px;border-bottom:1px solid var(--edge)}
+  .sec h2{margin:0 0 8px;font-size:11px;letter-spacing:.1em;color:var(--dim);
+    text-transform:uppercase;font-weight:600}
+  #surfWrap{position:relative;width:100%;aspect-ratio:2/1;background:#000;
+    border-radius:8px;overflow:hidden;border:1px solid var(--edge)}
+  #surf{position:absolute;inset:0;width:100%;height:100%;image-rendering:pixelated;display:block}
+  .toggles{display:flex;gap:14px;margin-top:8px;font-size:12px}
+  .toggles label{display:flex;gap:6px;align-items:center;cursor:pointer;user-select:none}
+  .toggles input{accent-color:var(--accent)}
+  #info{font-size:12px;line-height:1.6}
+  #info .k{color:var(--dim);display:inline-block;width:92px}
+  #info .big{font-size:14px;color:#fff;margin-bottom:6px}
+  #info .yes{color:#5fe08a} #info .no{color:#e0725f}
+  #info .warn{color:var(--hot)}
+  .empty{color:var(--dim);font-style:italic}
+  ::-webkit-scrollbar{width:10px}::-webkit-scrollbar-thumb{background:#242c55;border-radius:5px}
+  ::-webkit-scrollbar-track{background:transparent}
+</style>
+</head>
+<body>
+<div id="app">
+  <div class="col left">
+    <header><h1>STARFLIGHT&nbsp;GALAXY&nbsp;EXPLORER</h1>
+      <div class="sub" id="counts"></div></header>
+    <div class="search"><input id="q" placeholder="search  e.g.  81,98   rock   life"></div>
+    <div id="list"></div>
+  </div>
+  <div class="col center">
+    <div id="stage"></div>
+    <div class="hint" id="hint">drag = pan &nbsp; wheel = zoom &nbsp; click a system &nbsp; (0,0 lower-left)</div>
+    <div class="badge" id="badge"></div>
+    <button class="backbtn" id="back">&larr; back to galaxy</button>
+  </div>
+  <div class="col right">
+    <div class="sec">
+      <h2>Surface</h2>
+      <div id="surfWrap"><canvas id="surf" width="48" height="24"></canvas></div>
+      <div class="toggles">
+        <label><input type="checkbox" id="tMin" checked> minerals</label>
+        <label><input type="checkbox" id="tLife" checked> life</label>
+        <span id="placed" style="margin-left:auto;color:var(--dim)"></span>
+      </div>
+    </div>
+    <div class="sec" style="flex:1;overflow:auto"><h2>Details</h2>
+      <div id="info"><div class="empty">Select a planet.</div></div>
+    </div>
+  </div>
+</div>
+<script>
+const DATA = /*__DATA__*/;
+// ------------------------------------------------------------------ constants
+const MAPMAXY = 220;                 // 0,0 is lower-left; galaxy is ~0..250 x 0..220
+const NEB_R = 29/24;                 // map-unit radius per nebula species class
+const NEB_COLOR = 0x3f96eb;
+const SURF_COL = {1:0xc9b98a,2:0x3a78e0,3:0xdfe8ff,4:0xff6a30,5:0xb07a4a};
+const hex = n => '#'+n.toString(16).padStart(6,'0');
+// ------------------------------------------------------------------ index data
+const systems = DATA.systems;
+const sysByKey = new Map(systems.map(s=>[s.x+','+s.y,s]));
+const planetList = [];
+for(const s of systems) for(const p of s.planets)
+  planetList.push({s,p, key:s.x+','+s.y+' o'+p.orbit});
+// decode a base64 string to a Uint8Array
+function b64(s){const bin=atob(s);const u=new Uint8Array(bin.length);
+  for(let i=0;i<bin.length;i++)u[i]=bin.charCodeAt(i);return u;}
+// a tiny deterministic LCG so overlays are stable per planet
+function lcg(seed){let s=seed>>>0;return()=>{s=(Math.imul(s,1664525)+1013904223)>>>0;return s/4294967296;};}
+
+// ================================================================== PIXI setup
+const stageEl = document.getElementById('stage');
+const app = new PIXI.Application({
+  resizeTo: stageEl, antialias:true, backgroundColor:0x04040f, autoDensity:true,
+  resolution: window.devicePixelRatio||1,
+});
+stageEl.appendChild(app.view);
+
+// TWO layers with different scaling rules:
+//   worldScaled : nebulae + grid. These have REAL map-unit sizes, so they live
+//                 in a container we scale/translate -> they zoom with the map.
+//   hud         : stars, planets, rings, labels. Drawn every frame at FIXED
+//                 SCREEN-PIXEL sizes via proj() -> a star is always ~3px, no
+//                 matter the zoom. This is the fix for the "giant blob" bug.
+const worldScaled = new PIXI.Container(); app.stage.addChild(worldScaled);
+const gNeb  = new PIXI.Graphics(); worldScaled.addChild(gNeb);
+const gGrid = new PIXI.Graphics(); worldScaled.addChild(gGrid);
+const hud   = new PIXI.Graphics(); app.stage.addChild(hud);   // redrawn each frame
+const hudTxt= new PIXI.Container(); app.stage.addChild(hudTxt);// Pn / labels
+
+let cam = {x:125, y:110, scale:3.0};      // map-x, map-y at screen center; px/unit
+let camTarget = {...cam};
+// fit the whole galaxy (0..250 x 0..220) into the viewport with a little margin
+function fitGalaxy(){
+  const s=Math.min(sw()/260, shh()/230);
+  cam={x:125,y:110,scale:s}; camTarget={...cam};
+}
+let mode='galaxy', curSys=null, selPlanet=null, hoverSys=null;
+let hitList=[];                            // {sx,sy,r,kind,ref} for click tests
+
+const sw = ()=>app.renderer.width /(window.devicePixelRatio||1);
+const shh= ()=>app.renderer.height/(window.devicePixelRatio||1);
+// map(x,y, 0,0 lower-left) -> screen px
+function proj(x,y){
+  return { x: sw()/2 + (x-cam.x)*cam.scale,
+           y: shh()/2 + ((MAPMAXY-y)-(MAPMAXY-cam.y))*cam.scale };
+}
+function screenToMap(mx,my){
+  return { x: cam.x + (mx-sw()/2)/cam.scale,
+           y: cam.y - (my-shh()/2)/cam.scale };
+}
+// keep the scaled layer (nebulae/grid) aligned with the camera
+function placeScaled(){
+  worldScaled.scale.set(cam.scale,cam.scale);
+  worldScaled.position.set(sw()/2 - cam.x*cam.scale,
+                           shh()/2 - (MAPMAXY-cam.y)*cam.scale);
+}
+function occSlots(mask){const o=[];for(let b=0;b<8;b++)if(mask&(1<<b))o.push(b+1);return o;}
+function planetAngle(seed){return (seed*2.399558)%(Math.PI*2);}
+
+// -------- static scaled layer (built once) --------
+function drawScaled(){
+  gGrid.clear(); gGrid.lineStyle(0.5,0x121938,1);
+  for(let gx=0;gx<=250;gx+=25){gGrid.moveTo(gx,0);gGrid.lineTo(gx,MAPMAXY);}
+  for(let gy=0;gy<=MAPMAXY;gy+=25){gGrid.moveTo(0,gy);gGrid.lineTo(250,gy);}
+  // nebulae: flat SOLID discs in one color, like the printed starmap. A single
+  // fill at full opacity -> overlaps just merge into more solid blue (no
+  // semi-transparent blotching).
+  gNeb.clear();
+  gNeb.beginFill(NEB_COLOR,1);
+  for(const [x,y,rad] of DATA.nebulae) gNeb.drawCircle(x, MAPMAXY-y, NEB_R*rad);
+  gNeb.endFill();
+}
+
+// -------- dynamic hud layer (fixed screen sizes; redrawn each frame) --------
+function drawHUD(){
+  hud.clear(); hitList.length=0;
+  while(hudTxt.children.length) hudTxt.removeChildAt(0).destroy();
+  if(mode==='galaxy'){
+    // grid ticks are on the scaled layer; stars are fixed 2.6px dots
+    for(const s of systems){
+      const p=proj(s.x,s.y);
+      if(p.x<-20||p.x>sw()+20||p.y<-20||p.y>shh()+20) continue;
+      const c=DATA.classColor[s.cls]??0x8899bb;
+      if(s===hoverSys||s===curSys){
+        hud.lineStyle(1.5,0x66d9ff,1); hud.beginFill(c,1);
+        hud.drawCircle(p.x,p.y,4); hud.endFill(); hud.lineStyle(0);
+      } else {
+        hud.beginFill(c,1); hud.drawCircle(p.x,p.y,2.6); hud.endFill();
+      }
+      hitList.push({sx:p.x,sy:p.y,r:8,kind:'sys',ref:s});
+    }
+  } else if(curSys){
+    const s=curSys, occ=occSlots(s.mask), maxs=Math.max(1,...occ);
+    // system view is a self-contained diagram centered in the viewport (the
+    // galaxy backdrop is hidden), so it doesn't drift with the galaxy camera.
+    const c={x:sw()/2, y:shh()/2};
+    // ring radii in SCREEN px, evenly spread; one ring per occupied slot
+    const outer=Math.min(sw(),shh())*0.40, step=outer/(maxs+0.4);
+    hud.lineStyle(1,0x2b3550,1);
+    for(const slot of occ) hud.drawCircle(c.x,c.y,step*slot);
+    hud.lineStyle(0);
+    // sun
+    hud.beginFill(DATA.classColor[s.cls]??0xffcc00,1);
+    hud.lineStyle(1.5,0xfff0c0,0.9); hud.drawCircle(c.x,c.y,7); hud.endFill();
+    hud.lineStyle(0);
+    occ.forEach((slot,i)=>{
+      const rr=step*slot, pl=s.planets.find(q=>q.orbit===slot);
+      const seed=pl?pl.seed:slot*2654435761, a=planetAngle(seed);
+      const px=c.x+rr*Math.cos(a), py=c.y+rr*Math.sin(a);
+      const col=(pl&&pl.a)?(SURF_COL[pl.a.surftype]??0x8899bb):0x667088;
+      const sel=pl&&pl===selPlanet;
+      hud.lineStyle(sel?2:1,sel?0x66d9ff:0x0a0a14,1);
+      hud.beginFill(col,1); hud.drawCircle(px,py,sel?7:5.5); hud.endFill();
+      hud.lineStyle(0);
+      const t=new PIXI.Text('P'+(i+1),{fontFamily:'Consolas,monospace',
+        fontSize:11,fill:0x9fb4e6}); t.anchor.set(0.5,1); t.position.set(px,py-8);
+      hudTxt.addChild(t);
+      if(pl) hitList.push({sx:px,sy:py,r:10,kind:'planet',ref:pl});
+    });
+  }
+}
+
+function setMode(m){
+  mode=m; const gal=(m==='galaxy');
+  // system view is a clean orbital diagram: hide the whole galaxy backdrop
+  // (nebulae + grid). Only the HUD (rings/sun/planets) shows.
+  worldScaled.visible=gal;
+  document.getElementById('back').classList.toggle('show',!gal);
+  document.getElementById('hint').style.opacity=gal?1:0.001;
+}
+function selectSystem(s){
+  curSys=s; setMode('system'); selPlanet=null;
+  // system diagram is screen-centered & self-contained; no camera move needed.
+  document.getElementById('badge').textContent=
+    `${s.x},${s.y}  class ${s.cls}  ${occSlots(s.mask).length} planets`;
+}
+function backToGalaxy(){
+  setMode('galaxy'); curSys=null; selPlanet=null;
+  // keep the galaxy camera where the user left it (don't yank back to default)
+  document.getElementById('badge').textContent='';
+}
+
+// ------------------------------------------------------------------ interaction
+let dragging=false,dragMoved=false,last={x:0,y:0};
+function localXY(e){const r=app.view.getBoundingClientRect();return{x:e.clientX-r.left,y:e.clientY-r.top};}
+app.view.addEventListener('pointerdown',e=>{dragging=true;dragMoved=false;last={x:e.clientX,y:e.clientY};});
+window.addEventListener('pointerup',e=>{if(dragging&&!dragMoved)handleClick(e);dragging=false;});
+window.addEventListener('pointermove',e=>{
+  if(dragging && mode==='galaxy'){          // pan only in galaxy view
+    const dx=e.clientX-last.x,dy=e.clientY-last.y;
+    if(Math.abs(dx)+Math.abs(dy)>3)dragMoved=true;
+    last={x:e.clientX,y:e.clientY};
+    cam.x-=dx/cam.scale; cam.y+=dy/cam.scale; camTarget={...cam};
+  } else if(dragging){
+    const dx=e.clientX-last.x,dy=e.clientY-last.y;
+    if(Math.abs(dx)+Math.abs(dy)>3)dragMoved=true;
+    last={x:e.clientX,y:e.clientY};
+  } else if(mode==='galaxy'){
+    const {x,y}=localXY(e); let best=null,bd=1e9;
+    for(const h of hitList){const d=(h.sx-x)**2+(h.sy-y)**2;if(d<bd){bd=d;best=h;}}
+    hoverSys=(best&&bd<100)?best.ref:null;
+  }
+});
+app.view.addEventListener('wheel',e=>{
+  e.preventDefault();
+  if(mode!=='galaxy') return;               // no zoom in the system diagram
+  const {x:mx,y:my}=localXY(e);
+  const w0=screenToMap(mx,my);
+  cam.scale=Math.max(0.6,Math.min(60,cam.scale*(e.deltaY<0?1.15:1/1.15)));
+  const w1=screenToMap(mx,my);
+  cam.x+=w0.x-w1.x; cam.y+=w0.y-w1.y; camTarget={...cam};
+},{passive:false});
+function handleClick(e){
+  const {x,y}=localXY(e); let best=null,bd=1e9;
+  for(const h of hitList){const d=(h.sx-x)**2+(h.sy-y)**2;if(d<bd){bd=d;best=h;}}
+  if(!best||bd>(best.r+4)**2) return;
+  if(best.kind==='sys'){ selectSystem(best.ref); syncList(); }
+  else if(best.kind==='planet'){ selPlanet=best.ref; showPlanet(best.ref); syncList(); }
+}
+
+// ------------------------------------------------------------------ render loop
+app.ticker.add(()=>{
+  const k=0.2;
+  cam.x+=(camTarget.x-cam.x)*k; cam.y+=(camTarget.y-cam.y)*k;
+  cam.scale+=(camTarget.scale-cam.scale)*k;
+  placeScaled(); drawHUD();
+});
+
+// ================================================================== surface panel
+const surfCanvas=document.getElementById('surf');
+const sctx=surfCanvas.getContext('2d');
+function showPlanet(pl){
+  selPlanet=pl;
+  const surf=DATA.surfaces[pl.seed];
+  const a=pl.a;
+  // draw surface
+  const img=sctx.createImageData(48,24);
+  const placed={dep:0,life:0};
+  if(surf){
+    const rgb=b64(surf.rgb), H=b64(surf.h);
+    for(let i=0;i<48*24;i++){
+      img.data[i*4]=rgb[i*3]; img.data[i*4+1]=rgb[i*3+1];
+      img.data[i*4+2]=rgb[i*3+2]; img.data[i*4+3]=255;
+    }
+    // overlays (density-scaled, terrain-faithful): deposits only on mountains
+    // (h>63 -> unsigned >191), life only on mid-elevation land (h in 32..64 ->
+    // unsigned 160..192). Colored by element tier / green for life.
+    const rng=lcg(pl.seed);
+    const tMin=document.getElementById('tMin').checked;
+    const tLife=document.getElementById('tLife').checked;
+    if(a){
+      const pm=a.min/255, pl_=a.life/255;
+      for(let i=0;i<48*24;i++){
+        const hu=H[i];                     // unsigned (val+128)
+        if(tMin && a.min>0 && hu>191 && rng()<pm*0.8){
+          const roll=rng()*100;
+          const eid = roll<50?a.min1 : roll<75?a.min2 : roll<90?a.min3 : a.min1;
+          const v=DATA.ev[eid]||0;
+          const c = v>=84?[255,61,240] : v>=64?[255,208,0] : v>=40?[0,208,255] : [200,200,200];
+          img.data[i*4]=c[0];img.data[i*4+1]=c[1];img.data[i*4+2]=c[2];placed.dep++;
+        } else if(tLife && a.life>0 && hu>160 && hu<192 && rng()<pl_*0.35){
+          img.data[i*4]=48;img.data[i*4+1]=255;img.data[i*4+2]=48;placed.life++;
+        }
+      }
+    }
+    sctx.putImageData(img,0,0);
+  } else {
+    sctx.fillStyle='#111';sctx.fillRect(0,0,48,24);
+    sctx.fillStyle='#e0725f';sctx.font='4px monospace';
+    sctx.fillText('no map (Earth/hand-drawn)',3,13);
+  }
+  document.getElementById('placed').textContent =
+    surf&&a ? `${placed.dep} deposits · ${placed.life} lifeforms` : '';
+  showInfo(pl);
+}
+
+function showInfo(pl){
+  const s=sysByKey.get(pl.x+','+pl.y);
+  const a=pl.a;
+  const yes=t=>`<span class="yes">${t}</span>`, no=t=>`<span class="no">${t}</span>`;
+  let h=`<div class="big">${pl.x},${pl.y} &nbsp; orbit ${pl.orbit}</div>`;
+  h+=`<div><span class="k">seed</span> 0x${pl.seed.toString(16).padStart(4,'0')}</div>`;
+  h+=`<div><span class="k">star class</span> ${s?s.cls:'?'} &nbsp; `+
+     `flare day ${s?(s.flare+256):'?'}</div>`;
+  if(a){
+    const o2 = (a.atmo>=15&&a.atmo<17)||a.hydro===2;
+    const h2o= a.hydro===5||a.atmo===21;
+    h+=`<hr style="border-color:var(--edge)">`;
+    h+=`<div><span class="k">surface</span> ${DATA.surf[a.surftype]||'?'}</div>`;
+    h+=`<div><span class="k">gravity</span> ${(a.mass/100).toFixed(1)} g</div>`;
+    h+=`<div><span class="k">temp band</span> ${DATA.temp[a.coldest]||'?'} .. ${DATA.temp[a.warmest]||'?'}</div>`;
+    h+=`<div><span class="k">atmosphere</span> atmo=${a.atmo} density=${a.density} activity=${a.activity}</div>`;
+    h+=`<div><span class="k">oxygen</span> ${o2?yes('yes'):no('no')} `+
+       `&nbsp; <span class="k" style="width:auto">water</span> ${h2o?yes('yes'):no('no')}</div>`;
+    h+=`<div><span class="k">life</span> density ${a.life}</div>`;
+    h+=`<div><span class="k">minerals</span> density ${a.min}</div>`;
+    h+=`<div><span class="k">types</span> ${DATA.ename[a.min1]||'?'} / ${DATA.ename[a.min2]||'?'} / ${DATA.ename[a.min3]||'?'}</div>`;
+  } else {
+    h+=`<div class="empty" style="margin-top:8px">no scanned attributes</div>`;
+  }
+  document.getElementById('info').innerHTML=h;
+}
+
+// ================================================================== list panel
+const listEl=document.getElementById('list');
+function rowHTML(it){
+  const a=it.p.a;
+  const sname = a?(DATA.surf[a.surftype]||'?'):'—';
+  const col = a?SURF_COL[a.surftype]:0x445;
+  const life = a?a.life:0;
+  return {it, sw:hex(col), co:it.key,
+    tag:`${sname.split('/')[0]}${life?' · life'+life:''}`};
+}
+let rows=[];
+function buildList(filter=''){
+  const f=filter.trim().toLowerCase();
+  listEl.innerHTML='';
+  rows=[];
+  for(const it of planetList){
+    const a=it.p.a;
+    const hay=(it.key+' '+(a?(DATA.surf[a.surftype]||''):'')+' life'+(a?a.life:0)).toLowerCase();
+    if(f && !hay.includes(f)) continue;
+    const r=rowHTML(it);
+    const div=document.createElement('div');
+    div.className='row';
+    div.innerHTML=`<span class="sw" style="background:${r.sw}"></span>`+
+      `<span class="co">${r.co}</span><span class="tag">${r.tag}</span>`;
+    div.onclick=()=>{
+      selectSystem(it.s); selPlanet=it.p; showPlanet(it.p); syncList();
+    };
+    div._it=it; listEl.appendChild(div); rows.push(div);
+    if(rows.length>600) break;   // cap DOM for huge filters
+  }
+}
+function syncList(){
+  for(const d of rows) d.classList.toggle('sel', d._it && d._it.p===selPlanet);
+}
+document.getElementById('q').addEventListener('input',e=>buildList(e.target.value));
+document.getElementById('back').onclick=backToGalaxy;
+document.getElementById('tMin').onchange=()=>selPlanet&&showPlanet(selPlanet);
+document.getElementById('tLife').onchange=()=>selPlanet&&showPlanet(selPlanet);
+
+// ------------------------------------------------------------------ boot
+document.getElementById('counts').textContent =
+  `${systems.length} systems · ${planetList.length} planets · ${DATA.nebulae.length} nebulae`;
+drawScaled(); setMode('galaxy'); buildList(); fitGalaxy(); placeScaled(); drawHUD();
+// refit on resize (only when viewing the galaxy)
+addEventListener('resize',()=>{ if(mode==='galaxy') fitGalaxy(); });
+</script>
+</body>
+</html>
