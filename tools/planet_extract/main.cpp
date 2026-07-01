@@ -254,6 +254,45 @@ int main(int argc, char** argv)
         return 0;
     }
 
+    // Verts mode: dump the ORBIT-OV globe mesh (VERTEX/FACET/FACE arrays) --
+    // the game's actual 3D planet tessellation, to derive the true projection.
+    if (argc > 1 && strcmp(argv[1], "verts") == 0) {
+        // load the mesh records exactly like ORBIT-OV's loaders (WDED4 etc.):
+        //   XHBUF-SEG @ DUP <rec> FILE<  0 <array> 6 + @ 0 <len> LCMOVE
+        Feed("XHBUF-SEG @ DUP 77 FILE< 0 VERTEX 6 + @ 0 402 LCMOVE\n");
+        Feed("XHBUF-SEG @ DUP 76 FILE< 0 FACET 6 + @ 0 288 LCMOVE\n");
+        Feed("XHBUF-SEG @ DUP 75 FILE< 0 GPOLY 6 + @ 0 356 LCMOVE\n");
+        HB("mesh records loaded (err=%d)", g_err);
+        FILE* f = fopen("tools/planet_extract/_globe_mesh.txt", "w");
+        // VERTEX: 134 rows x 3 signed bytes (x,y,z), seg 0x9695 rowTable 0x192
+        fprintf(f, "VERTEX (134 x int8 x,y,z)\n");
+        for (int i = 0; i < 134; i++) {
+            unsigned short ro = Read16Long(0x9695, 0x192 + i*2);
+            fprintf(f, "%3d: %4d %4d %4d\n", i,
+                (signed char)Read8Long(0x9695, ro+0),
+                (signed char)Read8Long(0x9695, ro+1),
+                (signed char)Read8Long(0x9695, ro+2));
+        }
+        // FACET: 72 rows x 4 bytes (vertex indices), seg 0x9679 rowTable 0x120
+        fprintf(f, "FACET (72 x 4 vertex idx)\n");
+        for (int i = 0; i < 72; i++) {
+            unsigned short ro = Read16Long(0x9679, 0x120 + i*2);
+            fprintf(f, "%3d: %3u %3u %3u %3u\n", i,
+                Read8Long(0x9679, ro+0), Read8Long(0x9679, ro+1),
+                Read8Long(0x9679, ro+2), Read8Long(0x9679, ro+3));
+        }
+        // FACE: 72 rows x {u16 offset, u8 count}, seg 0x9662 rowTable 0xd8
+        fprintf(f, "FACE (72 x offset,count)\n");
+        for (int i = 0; i < 72; i++) {
+            unsigned short ro = Read16Long(0x9662, 0xd8 + i*2);
+            fprintf(f, "%3d: 0x%04x %3u\n", i,
+                Read16Long(0x9662, ro), Read8Long(0x9662, ro+2));
+        }
+        fclose(f);
+        printf("wrote tools/planet_extract/_globe_mesh.txt\n");
+        return 0;
+    }
+
     // Nebula mode: dump the 70 nebula centers + radius classes, then exit.
     if (argc > 1 && strcmp(argv[1], "neb") == 0) {
         // Probe the WLD>SCR scale globals so we can convert the ?IN-NEB radius

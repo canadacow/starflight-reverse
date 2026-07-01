@@ -266,16 +266,29 @@ const globeFrag = `
   precision highp float;
   varying vec2 vP;
   uniform sampler2D uTex; uniform float uRot;
+  // PERSPECTIVE ray-traced sphere, matching the engine renderers: the original
+  // FORTH (ORBIT-OV) runs a real 3D pipeline and the remake's planet shader
+  // puts the camera ~4.17 radii out (dist 1.0, radius 0.24). At that distance
+  // you see ~152 degrees of the surface with natural limb foreshortening --
+  // orthographic 180-degree sampling crushed the edges (the projection bug).
+  #define D 4.1666667
   void main(){
     float r2=dot(vP,vP);
     if(r2>1.0) discard;
-    float z=sqrt(1.0-r2);
-    float lat=asin(clamp(-vP.y,-1.0,1.0));        // screen y down -> +lat up
-    float lon=atan(vP.x,z)+uRot;
+    // camera at origin looking +z, sphere center (0,0,D) radius 1. Ray scaled
+    // so |vP|=1 is exactly the limb (tangent ray).
+    float s=1.0/sqrt(D*D-1.0);
+    vec3 rd=normalize(vec3(vP*s, 1.0));
+    float b=rd.z*D;                                // = dot(rd, center)
+    float disc=b*b-(D*D-1.0);
+    if(disc<0.0) discard;                          // numeric edge guard
+    float t=b-sqrt(disc);
+    vec3 n=vec3(t*rd.x, t*rd.y, t*rd.z-D);         // unit normal at hit
+    float lat=asin(clamp(-n.y,-1.0,1.0));          // screen y down -> +lat up
+    float lon=atan(n.x,-n.z)+uRot;
     vec2 uv=vec2(fract(lon/6.28318530718+0.5), clamp(0.5-lat/3.14159265,0.0,1.0));
     vec3 c=texture2D(uTex,uv).rgb;
-    vec3 n=vec3(vP.x,vP.y,z);                     // light + limb darkening
-    float l=clamp(dot(n,normalize(vec3(-0.42,-0.35,0.84))),0.0,1.0);
+    float l=clamp(dot(n,normalize(vec3(-0.42,-0.35,-0.84))),0.0,1.0);
     gl_FragColor=vec4(c*(0.30+0.70*l),1.0);
   }`;
 const globeGeom = new PIXI.Geometry().addAttribute('aPos',[-1,-1,1,-1,-1,1,1,1],2);
