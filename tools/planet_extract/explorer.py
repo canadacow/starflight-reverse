@@ -270,36 +270,63 @@ class App:
             self.sel_sys=best; self.draw_map(); self.draw_system()
 
     # ---- system (orbits) ----
+    # Faithful to the game's .AUXSYS aux-graphics: the sun sits at the display
+    # center, one concentric ORBIT RING is drawn per OCCUPIED orbit slot (the
+    # game tests ORBIT-MASK bit by bit), the ring radius grows with the orbit
+    # number, and each planet sits on its own ring. .AUXSYS draws ring radius
+    # (slot+5) about center (120,161) via ,ELLIPSE and places planets with
+    # SETELLIPSEXY. We keep the "one ring per occupied slot" rule and the real
+    # slot numbering (Pn = the n-th occupied slot, matching the cheat sheet),
+    # and give each planet a stable angle seeded from its own seed so the view
+    # is consistent between visits instead of jumping like the game's RRND.
     def draw_system(self):
+        import math
         self.sysc.delete("all"); self.sys_dots=[]
         if not self.sel_sys: return
-        s=systems[self.sel_sys]; cx,cy=190,150
-        self.sysc.create_text(190,10,fill="#cfe",font=("Consolas",10),
-            text=f"System {self.sel_sys}  class {s['cls']}  {s['npl']} planets")
-        self.sysc.create_oval(cx-9,cy-9,cx+9,cy+9,fill=CLASS_COLOR.get(s['cls'],'#ff0'),outline="")
-        occ=[b+1 for b in range(8) if s["mask"]&(1<<b)]
-        for slot in range(1,9):
-            rr=18+slot*15
-            self.sysc.create_oval(cx-rr,cy-rr,cx+rr,cy+rr,outline="#233",width=1)
-        import math
+        W=int(self.sysc["width"]); H=int(self.sysc["height"])
+        s=systems[self.sel_sys]; cx,cy=W//2,H//2+8
+        occ=[b+1 for b in range(8) if s["mask"]&(1<<b)]          # occupied slots
+        self.sysc.create_text(W//2,10,fill="#cfe",font=("Consolas",10),
+            text=f"System {self.sel_sys}  class {s['cls']}  "
+                 f"{len(occ)} planet{'s' if len(occ)!=1 else ''}")
+        # scale rings so the outermost occupied orbit fits the canvas
+        maxslot=max(occ) if occ else 8
+        ring_step=min(cx,cy-14)/(maxslot+0.6)
+        # draw a ring for every occupied orbit (faithful: no empty rings)
+        for slot in occ:
+            rr=ring_step*slot
+            self.sysc.create_oval(cx-rr,cy-rr,cx+rr,cy+rr,outline="#2b3550",width=1)
+        # sun at center, class-colored (S-CLASS>COLOR)
+        self.sysc.create_oval(cx-7,cy-7,cx+7,cy+7,
+            fill=CLASS_COLOR.get(s['cls'],'#ff0'),outline="#ffd")
+        SURF_COL={1:"#c9b98a",2:"#3a78e0",3:"#dfe8ff",4:"#ff6a30",5:"#b07a4a"}
         for i,slot in enumerate(occ):
-            rr=18+slot*15; ang=(i*2.399)  # golden-ish spread
+            rr=ring_step*slot
+            p=s["planets"].get(slot)
+            seed=p["seed"] if p else (slot*2654435761)
+            ang=((seed*2.399)%(2*math.pi))          # stable per-planet angle
             px=cx+rr*math.cos(ang); py=cy+rr*math.sin(ang)
-            p=s["planets"].get(slot);
-            col=CLASS_COLOR.get(s['cls'],'#888')
+            col="#888"
             if p:
                 d=attrs.get((self.sel_sys[0],self.sel_sys[1],slot))
-                if d: col={1:"#caa",2:"#39f",3:"#dff",4:"#f60",5:"#b85"}.get(d["surftype"],"#888")
-            self.sysc.create_oval(px-6,py-6,px+6,py+6,fill=col,outline="#000")
-            self.sysc.create_text(px,py-11,fill="#8af",font=("Consolas",7),text=f"P{i+1}")
+                if d: col=SURF_COL.get(d["surftype"],"#888")
+            sel=(self.sel_planet is p and p is not None)
+            r=7 if sel else 5
+            self.sysc.create_oval(px-r,py-r,px+r,py+r,fill=col,
+                outline="#0ff" if sel else "#000",width=2 if sel else 1)
+            self.sysc.create_text(px,py-r-6,fill="#8af",font=("Consolas",7),
+                text=f"P{i+1}")
             self.sys_dots.append((px,py,slot,p))
     def sys_click(self,e):
         best=None;bd=1e9
         for px,py,slot,p in getattr(self,"sys_dots",[]):
             dd=(px-e.x)**2+(py-e.y)**2
-            if dd<bd:bd=dd;best=p
-        if best and bd<200:
-            self.sel_planet=best; self.draw_surface(); self.show_info()
+            if dd<bd:bd=dd;best=(p,slot)
+        if best and bd<225:
+            p,slot=best
+            self.sel_planet=p
+            self.draw_system()          # redraw to highlight the picked planet
+            self.draw_surface(); self.show_info()
 
     # ---- surface ----
     def draw_surface(self):
