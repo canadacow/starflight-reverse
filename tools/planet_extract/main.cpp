@@ -17,6 +17,7 @@
 #include "../../src/patch/patch.h"
 #include "starsystem.h"     // planets[] catalog (seed/system/orbit per planet)
 #include "../../src/emul/instance.h"  // instances{} map + SF_INSTANCE_NEBULA
+#include "../../src/emul/fract.h"     // FractalGenerator (full-res surfaces)
 
 // --- live, flushed heartbeat so progress is visible WITHOUT blocking the
 //     shell: tail tools/planet_extract/_progress.txt in another window.
@@ -185,9 +186,73 @@ static void Boot()
 int main(int argc, char** argv)
 {
     setvbuf(stdout, NULL, _IONBF, 0);
+
+    // Full-res surface dump: ground truth for validating the JS port of the
+    // fractal contour generator. Usage: planet_extract fullres x,y,orbit
+    // Writes the raw PLANET_WIDTH x PLANET_HEIGHT height bytes. Needs no
+    // emulator boot -- GetFullResPlanetData runs in its own memory scope.
+    if (argc > 2 && strcmp(argv[1], "fullres") == 0) {
+        int fx, fy, forb;
+        if (sscanf(argv[2], "%d,%d,%d", &fx, &fy, &forb) != 3) {
+            fprintf(stderr, "fullres: expected x,y,orbit\n"); return 1;
+        }
+        const PLANETENTRY* found = nullptr;
+        for (const auto& kv : planets)
+            if (kv.second.x == fx && kv.second.y == fy && kv.second.orbit == forb)
+                { found = &kv.second; break; }
+        if (!found) { fprintf(stderr, "fullres: planet not found\n"); return 1; }
+        FractalGenerator gen;
+        if (!gen.Initialize("sf1_planet_surfaces.bin")) return 1;
+        auto d = gen.GetFullResPlanetData((uint16_t)found->instanceoffset);
+        char path[256];
+        sprintf(path, "tools/planet_extract/_fullres_%d_%d_%d.bin", fx, fy, forb);
+        FILE* f = fopen(path, "wb");
+        fwrite(d.image.data(), 1, d.image.size(), f);
+        fclose(f);
+        printf("wrote %s (%zu bytes, seed 0x%04x)\n", path, d.image.size(), found->seed);
+        return 0;
+    }
+
     HB("booting...");
     Boot();
     HB("BOOT OK");
+
+    // Contour mode: run the LIVE game FORTH's NEWCONTOUR for one planet/site
+    // and dump the 61x101 CONTOUR array -- the ultimate ground truth to check
+    // fract.cpp / the JS port against. Usage: contour x,y,orbit [XCON [YCON]]
+    if (argc > 2 && strcmp(argv[1], "contour") == 0) {
+        int fx, fy, forb;
+        if (sscanf(argv[2], "%d,%d,%d", &fx, &fy, &forb) != 3) {
+            fprintf(stderr, "contour: expected x,y,orbit\n"); return 1;
+        }
+        int xc = (argc > 3) ? atoi(argv[3]) : 305;   // default: tile (5,4)
+        int yc = (argc > 4) ? atoi(argv[4]) : 404;
+        const PLANETENTRY* fp = nullptr;
+        for (const auto& kv : planets)
+            if (kv.second.x==fx && kv.second.y==fy && kv.second.orbit==forb)
+                { fp=&kv.second; break; }
+        if (!fp) { fprintf(stderr, "contour: planet not found\n"); return 1; }
+        SetupPlanet(fp->seed, (unsigned)fp->starsystemoffset,
+                    (unsigned)fp->instanceoffset, fp->orbit);
+        Feed("FRACT-OV MERCATOR-GEN\n");      // fill the MERCATOR array (game's own)
+        HB("MERCATOR-GEN %s", g_err ? "ERR" : "ok");
+        Write16(0x5916, (unsigned short)xc);  // XCON
+        Write16(0x5921, (unsigned short)yc);  // YCON
+        Feed("FRACT-OV NEWCONTOUR\n");
+        HB("NEWCONTOUR %s (XCON=%d YCON=%d)", g_err ? "ERR" : "ok", xc, yc);
+        // dump CONTOUR via its own row table (seg 0x7cbe, rowTable 0x1811)
+        char path[256];
+        sprintf(path, "tools/planet_extract/_contour_forth_%d_%d_%d_%d_%d.bin",
+                fx, fy, forb, xc, yc);
+        FILE* f = fopen(path, "wb");
+        for (int y = 0; y < 101; y++) {
+            unsigned short ro = Read16Long(0x7cbe, 0x1811 + y*2);
+            for (int x = 0; x < 61; x++) fputc(Read8Long(0x7cbe, ro + x), f);
+        }
+        fclose(f);
+        printf("wrote %s (seed 0x%04x, err=%d)\n", path, fp->seed, g_err);
+        return 0;
+    }
 
     // Nebula mode: dump the 70 nebula centers + radius classes, then exit.
     if (argc > 1 && strcmp(argv[1], "neb") == 0) {

@@ -121,9 +121,16 @@ for (x, y, orb), p in planets_by_key.items():
     }
 
 # ---------------------------------------------------------------- emit data
+# per-species 64-byte contour palettes + EGA colortable: the browser colorizes
+# the full-res fractal surface exactly like fract.cpp's ToAlbedo.
+species_used = sorted({p["species"] for p in planets_by_key.values()})
+palettes = {sp: list(palette(sp)) for sp in species_used}
+
 DATA = {
     "classColor": CLASS_COLOR,
     "ev": EV, "ename": ENAME, "surf": SURF, "temp": TEMP,
+    "palettes": palettes,
+    "colortable": colortable,
     "systems": [
         {"x": s["x"], "y": s["y"], "cls": s["cls"], "mask": s["mask"],
          "flare": s["flare"],
@@ -140,7 +147,9 @@ DATA = {
 }
 
 TEMPLATE = (pathlib.Path(__file__).resolve().parent / "explorer_template.html").read_text(encoding="utf-8")
+FRACT_JS = (pathlib.Path(__file__).resolve().parent / "fract_port.js").read_text(encoding="utf-8")
 html = TEMPLATE.replace("/*__DATA__*/", json.dumps(DATA, separators=(",", ":")))
+html = html.replace("/*__FRACT_JS__*/", FRACT_JS)
 OUT.write_text(html, encoding="utf-8")
 sz = OUT.stat().st_size
 print(f"wrote {OUT}  ({sz/1024:.0f} KB)  "
