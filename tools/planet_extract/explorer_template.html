@@ -129,15 +129,117 @@ const app = new PIXI.Application({
 });
 stageEl.appendChild(app.view);
 
+// ---- subtle Star Nest starfield backdrop (Pablo Roman Andrioli, MIT) ---------
+// Rendered as a full-screen shader quad BEHIND everything. Tuned to keep only
+// the faint stars: brightness way down, and a soft knee that clamps/kills the
+// bright nebula-like blobs so it never competes with the real map.
+const bgGeom = new PIXI.Geometry()
+  .addAttribute('aPos', [-1,-1, 1,-1, -1,1, 1,1], 2);
+bgGeom.addIndex([0,1,2, 1,3,2]);
+const bgVert = `
+  attribute vec2 aPos;
+  varying vec2 vUv;
+  void main(){ vUv=(aPos*0.5+0.5); gl_Position=vec4(aPos,0.0,1.0); }`;
+const bgFrag = `
+  precision highp float;
+  varying vec2 vUv;
+  uniform vec2 iResolution;
+  uniform vec2 uCamXY;      // galaxy map coord at screen center
+  uniform float uCamZoom;   // galaxy px/unit
+  #define ITER 15
+  #define VOLSTEPS 12
+  #define STEPSIZE 0.15
+  #define TILE 0.85
+  #define FORMU 0.53
+  #define BRIGHT 0.0015
+  #define DARKM 0.3
+  #define DISTFADE 0.73
+  #define DENS 0.006        // shader units per galaxy map unit (fixed pattern)
+  #define HOFF 2.5          // high-pass tap offset, MAP units
+  #define FLOOR 20.0        // keep only the top ~1% peaks (sharp stars)
+  #define GAIN 0.045        // (a bit hot pre-blur; the gaussian dims peaks)
+  #define LEVEL 1.0
+  // Star Nest field sampled at a galaxy map coordinate (no base haze term).
+  vec3 field(vec2 mapc){
+    // fixed rotations: cos/sin of 2.0 and 0.8 (hardcoded constants)
+    mat2 rot1=mat2(-0.4161468,0.9092974,-0.9092974,-0.4161468);
+    mat2 rot2=mat2(0.6967067,0.7173561,-0.7173561,0.6967067);
+    vec3 from=vec3(mapc*DENS,0.0);
+    vec3 dir=vec3(0.0,0.0,1.0);
+    dir.xz*=rot1; dir.xy*=rot2;
+    from.xz*=rot1; from.xy*=rot2;
+    float s=0.1, fade=1.0;
+    vec3 v=vec3(0.0);
+    for(int r=0;r<VOLSTEPS;r++){
+      vec3 p=from+s*dir*0.5;
+      p=abs(vec3(TILE)-mod(p,vec3(TILE*2.0)));
+      float pa=0.0,a=0.0;
+      for(int i=0;i<ITER;i++){
+        p=abs(p)/dot(p,p)-FORMU;
+        a+=abs(length(p)-pa); pa=length(p);
+      }
+      float dm=max(0.0,DARKM-a*a*0.001);
+      a*=a*a;
+      if(r>6) fade*=1.0-dm;
+      v+=vec3(s,s*s,s*s*s*s)*a*BRIGHT*fade;
+      fade*=DISTFADE;
+      s+=STEPSIZE;
+    }
+    return v;
+  }
+  void main(){
+    // EXACT mirror of the app's screenToMap, in CSS pixels (y down from top):
+    //   map.x = cam.x + (px - W/2)/zoom ;  map.y = cam.y - (py - H/2)/zoom
+    // Rendered into a screen-sized texture, so vUv spans exactly the viewport
+    // (vUv.y=0 is the sprite TOP) -> the backdrop tracks pan AND zoom 1:1.
+    vec2 px = vUv*iResolution;
+    vec2 mapc = vec2(uCamXY.x + (px.x - iResolution.x*0.5)/uCamZoom,
+                     uCamXY.y - (px.y - iResolution.y*0.5)/uCamZoom);
+    // SHARP stars, no blooms: high-pass in MAP space. Stars are small (~a unit)
+    // and survive subtracting the +-HOFF neighbourhood average; the fractal's
+    // broad bright zones (tens of units) cancel out. Then floor to the top ~1%
+    // of peaks and bound brightness with 1-exp.
+    vec3 v0=field(mapc);
+    vec3 vn=( field(mapc+vec2(HOFF,0.0)) + field(mapc-vec2(HOFF,0.0))
+            + field(mapc+vec2(0.0,HOFF)) + field(mapc-vec2(0.0,HOFF)) )*0.25;
+    vec3 hp=max(v0-vn*1.05, 0.0);
+    vec3 col=(1.0-exp(-max(hp-FLOOR,0.0)*GAIN))*LEVEL;
+    // aerial perspective, so the backdrop reads as FAR: desaturate hard, cast
+    // it cool blue-grey, and cap brightness well below any foreground element.
+    float lum=dot(col, vec3(0.299,0.587,0.114));
+    col=mix(col, vec3(lum), 0.7);              // mostly monochrome
+    col*=vec3(0.72,0.82,1.0);                  // cool cast
+    col=min(col, vec3(0.42));                  // never competes with the map
+    gl_FragColor=vec4(col, 1.0);
+  }`;
+const bgShader = PIXI.Shader.from(bgVert, bgFrag, {
+  iResolution:[1,1], uCamXY:[125,110], uCamZoom:3,
+});
+const bgMesh = new PIXI.Mesh(bgGeom, bgShader);
+bgMesh.state.blend = false;                    // opaque backdrop
+// Render the shader quad into an EXACT screen-sized texture each frame and show
+// it as a normal Sprite (with the gaussian blur on the sprite). The sprite goes
+// through Pixi's regular pipeline, so neither the blur filter's padding nor the
+// devicePixelRatio can skew the background<->map mapping. (Drawing the clip-
+// space mesh straight to screen was off by DPR + filter padding, which showed
+// up as the backdrop zooming to the wrong spot.)
+const bgTexture = PIXI.RenderTexture.create({
+  width: 32, height: 32, resolution: (window.devicePixelRatio||1),
+});
+const bgSprite = new PIXI.Sprite(bgTexture);
+bgSprite.filters = [new PIXI.BlurFilter(2, 4)];
+app.stage.addChildAt(bgSprite, 0);             // BEHIND everything
+
 // TWO layers with different scaling rules:
 //   worldScaled : nebulae + grid. These have REAL map-unit sizes, so they live
 //                 in a container we scale/translate -> they zoom with the map.
 //   hud         : stars, planets, rings, labels. Drawn every frame at FIXED
 //                 SCREEN-PIXEL sizes via proj() -> a star is always ~3px, no
 //                 matter the zoom. This is the fix for the "giant blob" bug.
+// layer order: background shader (behind) -> grid -> nebulae -> hud (systems).
 const worldScaled = new PIXI.Container(); app.stage.addChild(worldScaled);
-const gNeb  = new PIXI.Graphics(); worldScaled.addChild(gNeb);
-const gGrid = new PIXI.Graphics(); worldScaled.addChild(gGrid);
+const gGrid = new PIXI.Graphics(); worldScaled.addChild(gGrid);   // grid first (under)
+const gNeb  = new PIXI.Graphics(); worldScaled.addChild(gNeb);    // nebulae over grid
 const hud   = new PIXI.Graphics(); app.stage.addChild(hud);   // redrawn each frame
 const hudTxt= new PIXI.Container(); app.stage.addChild(hudTxt);// Pn / labels
 
@@ -388,6 +490,14 @@ app.ticker.add(()=>{
     }
   }
   clampCam();                               // keep the camera legal (cover + bounds)
+  // starfield backdrop: uniforms in CSS px (the same units screenToMap uses --
+  // feeding physical framebuffer px here was the DPR zoom-drift bug), then
+  // render the shader quad into the screen-sized background texture.
+  bgShader.uniforms.uCamXY[0]=cam.x; bgShader.uniforms.uCamXY[1]=cam.y;
+  bgShader.uniforms.uCamZoom=cam.scale;
+  bgShader.uniforms.iResolution[0]=sw(); bgShader.uniforms.iResolution[1]=shh();
+  if(bgTexture.width!==sw()||bgTexture.height!==shh()) bgTexture.resize(sw(),shh());
+  app.renderer.render(bgMesh, {renderTexture: bgTexture, clear: true});
   placeScaled(); drawHUD();
 });
 
