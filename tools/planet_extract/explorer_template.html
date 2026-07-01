@@ -102,7 +102,7 @@
 <script>
 const DATA = /*__DATA__*/;
 // ------------------------------------------------------------------ constants
-const MAPMAXY = 220;                 // 0,0 is lower-left; galaxy is ~0..250 x 0..220
+const MAPMAXY = 250;                 // 0,0 is lower-left; galaxy is a 0..250 square
 const NEB_R = 29/24;                 // map-unit radius per nebula species class
 const NEB_COLOR = 0x3f96eb;
 const SURF_COL = {1:0xc9b98a,2:0x3a78e0,3:0xdfe8ff,4:0xff6a30,5:0xb07a4a};
@@ -167,9 +167,26 @@ function screenToMap(mx,my){
   return { x: cam.x + (mx-sw()/2)/cam.scale,
            y: cam.y - (my-shh()/2)/cam.scale };
 }
+// galaxy bounds in map units (0,0 lower-left), with 5-unit padding on every side
+// so systems near the edges/corners stay fully viewable and reachable.
+const PAD=5;
+const GX0=-PAD, GX1=250+PAD, GY0=-PAD, GY1=MAPMAXY+PAD;
+const GW=GX1-GX0, GH=GY1-GY0, GCX=(GX0+GX1)/2, GCY=(GY0+GY1)/2;
+// smallest zoom = COVER the viewport (galaxy fills the whole screen, both axes),
+// so zooming out can never free a horizontal or vertical edge from the viewport.
+function minScale(){ return Math.max(sw()/GW, shh()/GH); }
+// keep the galaxy covering the viewport: clamp the camera center so no edge
+// pulls inside the screen. Half the viewport in map units per axis:
+function clampCam(){
+  const halfX=sw()/2/cam.scale, halfY=shh()/2/cam.scale;
+  // x center allowed range so [GX0,GX1] always spans the screen width
+  if(halfX>=GW/2) cam.x=GCX;                       // galaxy narrower than view -> center
+  else cam.x=Math.min(GX1-halfX, Math.max(GX0+halfX, cam.x));
+  if(halfY>=GH/2) cam.y=GCY;
+  else cam.y=Math.min(GY1-halfY, Math.max(GY0+halfY, cam.y));
+}
 function fitGalaxy(){
-  const s=Math.min(sw()/260, shh()/230);
-  cam={x:125,y:110,scale:s}; camTarget={...cam};
+  cam={x:GCX,y:GCY,scale:minScale()}; clampCam(); camTarget={...cam};
 }
 function placeScaled(){                     // nebulae/grid live in a scaled layer
   worldScaled.scale.set(cam.scale,cam.scale);
@@ -180,8 +197,16 @@ function placeScaled(){                     // nebulae/grid live in a scaled lay
 // -------- static scaled layer (nebulae + grid, in map units) --------
 function drawScaled(){
   gGrid.clear(); gGrid.lineStyle(0.5,0x121938,1);
-  for(let gx=0;gx<=250;gx+=25){gGrid.moveTo(gx,0);gGrid.lineTo(gx,MAPMAXY);}
-  for(let gy=0;gy<=MAPMAXY;gy+=25){gGrid.moveTo(0,gy);gGrid.lineTo(250,gy);}
+  // grid lines on the 25-unit spacing, spanning the padded bounds. worldScaled
+  // draws in flipped y (container-y = MAPMAXY - map-y), so map-y goes through FY.
+  const FY = my => (MAPMAXY - my);
+  const xs=new Set([GX0,GX1]), ys=new Set([GY0,GY1]);
+  for(let gx=0;gx<=GX1;gx+=25) xs.add(gx);
+  for(let gx=-25;gx>=GX0;gx-=25) xs.add(gx);
+  for(let gy=0;gy<=GY1;gy+=25) ys.add(gy);
+  for(let gy=-25;gy>=GY0;gy-=25) ys.add(gy);
+  for(const gx of xs){gGrid.moveTo(gx,FY(GY0));gGrid.lineTo(gx,FY(GY1));}
+  for(const gy of ys){gGrid.moveTo(GX0,FY(gy));gGrid.lineTo(GX1,FY(gy));}
   gNeb.clear(); gNeb.beginFill(NEB_COLOR,1);   // flat solid discs like the poster
   for(const [x,y,rad] of DATA.nebulae) gNeb.drawCircle(x, MAPMAXY-y, NEB_R*rad);
   gNeb.endFill();
@@ -281,7 +306,7 @@ window.addEventListener('pointermove',e=>{
     const dx=e.clientX-last.x,dy=e.clientY-last.y;
     if(Math.abs(dx)+Math.abs(dy)>3)dragMoved=true;
     last={x:e.clientX,y:e.clientY};
-    cam.x-=dx/cam.scale; cam.y+=dy/cam.scale; camTarget={...cam};
+    cam.x-=dx/cam.scale; cam.y+=dy/cam.scale; clampCam(); camTarget={...cam};
   } else {
     const {x,y}=localXY(e); let best=null,bd=1e9;
     for(const h of hitList){const d=(h.sx-x)**2+(h.sy-y)**2;if(d<bd){bd=d;best=h;}}
@@ -298,10 +323,11 @@ app.view.addEventListener('wheel',e=>{
   const {x:mx,y:my}=localXY(e);
   const w0=screenToMap(mx,my);
   // max zoom: a 0.5-unit disc fills ~the screen half-height (system fills screen)
+  // min zoom: the galaxy exactly fills the viewport (never smaller than screen)
   const maxScale=(Math.min(sw(),shh())*0.5)/TILE_R;
-  cam.scale=Math.max(0.6,Math.min(maxScale,cam.scale*(e.deltaY<0?1.15:1/1.15)));
+  cam.scale=Math.max(minScale(),Math.min(maxScale,cam.scale*(e.deltaY<0?1.15:1/1.15)));
   const w1=screenToMap(mx,my);
-  cam.x+=w0.x-w1.x; cam.y+=w0.y-w1.y; camTarget={...cam};
+  cam.x+=w0.x-w1.x; cam.y+=w0.y-w1.y; clampCam(); camTarget={...cam};
 },{passive:false});
 function handleClick(e){
   const {x,y}=localXY(e); let best=null,bd=1e9;
@@ -316,6 +342,8 @@ app.ticker.add(()=>{
   const k=0.2;
   cam.x+=(camTarget.x-cam.x)*k; cam.y+=(camTarget.y-cam.y)*k;
   cam.scale+=(camTarget.scale-cam.scale)*k;
+  if(cam.scale<minScale()) cam.scale=minScale();  // never smaller than viewport
+  clampCam();                               // galaxy always covers the viewport
   placeScaled(); drawHUD();
 });
 
@@ -435,7 +463,16 @@ document.getElementById('tLife').onchange=()=>selPlanet&&showPlanet(selPlanet);
 // ------------------------------------------------------------------ boot
 document.getElementById('counts').textContent =
   `${systems.length} systems · ${planetList.length} planets · ${DATA.nebulae.length} nebulae`;
-drawScaled(); buildList(); fitGalaxy(); placeScaled(); drawHUD();
+drawScaled(); buildList(); placeScaled(); drawHUD();
+// Fit AFTER the renderer has laid out. On first load resizeTo hasn't sized the
+// canvas yet, so an immediate fitGalaxy() uses a stale (small) viewport. Wait
+// two frames for a stable size, then fit once.
+requestAnimationFrame(()=>requestAnimationFrame(()=>fitGalaxy()));
+// on resize, keep the galaxy covering the viewport (floor scale + clamp), but
+// DON'T yank the user's position back to the full-galaxy fit.
+addEventListener('resize', ()=>{
+  cam.scale=Math.max(minScale(),cam.scale); clampCam(); camTarget={...cam};
+});
 </script>
 </body>
 </html>
