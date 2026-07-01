@@ -32,6 +32,15 @@ ENAME = {1:"aluminum",2:"antimony",3:"chromium",4:"cobalt",5:"copper",6:"enduriu
       18:"silver",19:"tin",20:"titanium",21:"tungsten",22:"zinc"}
 SURF = {1:"gas giant",2:"liquid/water",3:"frozen",4:"molten",5:"rock"}
 TEMP = {0:"subfreezing",1:"arctic",2:"temperate",3:"tropical",4:"searing",5:"furnace"}
+# COMPOUNDS file (idx 0x82): ATMO/HYDRO values index this table directly
+# (src/extract/data.h compounds[]; SCIENCE.c WF0DE displays record ATMO/HYDRO).
+COMPOUNDS = ["none","nitrogen","oxygen","methane","carbon monoxide","water",
+    "ammonia compounds","chlorine compounds","methanol, ethanol",
+    "sulfur compounds","silicon compounds","sodium compounds",
+    "fluorine compounds","metal compounds","hydrogen, helium",
+    "nitrogen, oxygen","oxygen, carbon dioxide","ammonia, hydrogen",
+    "methane, ammonia, argon","fluorine, chlorine","methane, hydrogen cyanide",
+    "oxygen, hydrogen","hydrogen"]
 
 # ---------------------------------------------------------------- systems
 systems = {}
@@ -128,7 +137,7 @@ palettes = {sp: list(palette(sp)) for sp in species_used}
 
 DATA = {
     "classColor": CLASS_COLOR,
-    "ev": EV, "ename": ENAME, "surf": SURF, "temp": TEMP,
+    "ev": EV, "ename": ENAME, "surf": SURF, "temp": TEMP, "compounds": COMPOUNDS,
     "palettes": palettes,
     "colortable": colortable,
     "systems": [

@@ -760,13 +760,37 @@ function showInfo(pl){
   if(a){
     const o2 = (a.atmo>=15&&a.atmo<17)||a.hydro===2;
     const h2o= a.hydro===5||a.atmo===21;
+    // Colonization eval (CAPTAIN.c recommend flow): six disqualifiers, else
+    // payout = points*5*1000 MU. Fields: mass=gravity in 0.01g, activity=storms.
+    const bad=[];
+    if(a.coldest>3)   bad.push('extreme heat');
+    if(a.warmest<2)   bad.push('extreme cold');
+    if(a.mass>200)    bad.push('crushing gravity');
+    if(a.activity>2)  bad.push('violent storms');
+    if(!o2)           bad.push('lack of oxygen');
+    if(!h2o)          bad.push('lack of water');
+    const pts=(a.coldest<=3?1:0)+(a.warmest>=2?1:0)
+      +(a.mass>69?1:0)+(a.mass<131?1:0)
+      +(a.activity<4?1:0)+(a.activity<3?1:0)
+      +(a.life>0?1:0)
+      +Math.max(a.min>0?1:0, Math.floor(a.min/50));
+    const val=bad.length?0:Math.max(pts*5*1000,100);
     h+=`<hr style="border-color:var(--edge)">`;
     h+=`<div><span class="k">surface</span> ${DATA.surf[a.surftype]||'?'}</div>`;
     h+=`<div><span class="k">gravity</span> ${(a.mass/100).toFixed(1)} g</div>`;
     h+=`<div><span class="k">temp band</span> ${DATA.temp[a.coldest]||'?'} .. ${DATA.temp[a.warmest]||'?'}</div>`;
-    h+=`<div><span class="k">atmosphere</span> atmo=${a.atmo} density=${a.density} activity=${a.activity}</div>`;
+    const DENS=['none','very thin','thin','moderate','dense','very dense'];
+    const WX=['calm','mild','moderate','stormy','violent'];
+    h+=`<div><span class="k">atmosphere</span> ${DATA.compounds[a.atmo]||'?'}</div>`;
+    h+=`<div><span class="k">atmo density</span> ${DENS[a.density]||a.density} `+
+       `<span style="opacity:.55">(${a.density}/5)</span></div>`;
+    h+=`<div><span class="k">weather</span> ${WX[a.activity]||a.activity} `+
+       `<span style="opacity:.55">(activity ${a.activity})</span></div>`;
+    h+=`<div><span class="k">hydrosphere</span> ${DATA.compounds[a.hydro]||'?'}</div>`;
     h+=`<div><span class="k">oxygen</span> ${o2?yes('yes'):no('no')} `+
        `&nbsp; <span class="k" style="width:auto">water</span> ${h2o?yes('yes'):no('no')}</div>`;
+    h+=`<div><span class="k">colony value</span> ${val?yes('$'+val.toLocaleString('en-US')):no('$0')}`+
+       `${bad.length?` <span style="opacity:.55">(${bad.join(', ')})</span>`:''}</div>`;
     h+=`<div><span class="k">life</span> density ${a.life}</div>`;
     h+=`<div><span class="k">minerals</span> density ${a.min}</div>`;
     h+=`<div><span class="k">types</span> ${DATA.ename[a.min1]||'?'} / ${DATA.ename[a.min2]||'?'} / ${DATA.ename[a.min3]||'?'}</div>`;
