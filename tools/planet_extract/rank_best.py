@@ -28,16 +28,25 @@ for _ in range(_cnt):
     _nat[_k] = np.frombuffer(_data, np.int8, _sz, _o).astype(np.int16); _o += _sz
 def terrain(seed):
     h = _nat.get(seed)
-    if h is None: return 0.0, 0          # unknown -> treat as no usable surface
+    if h is None: return 0.0, 0, 0.0     # unknown -> treat as no usable surface
     land = h >= 0
     # WF1C1/WED9D place a deposit only where surface elevation > 0x3F (63):
     # "no mountainous terrain, no minerals" is literally A@ 0x3f > in the code.
     peaks = int((h > 63).sum())           # mountain cells (the exact threshold)
-    return float(land.mean()), peaks
+    # WF079/WEE4D place LIFE only on MID-elevation cells: WED79 elev>0x20(32)
+    # AND WED8B elev<0x40(64). Life avoids deep water and high mountain both.
+    biome = float(((h > 32) & (h < 64)).mean())
+    return float(land.mean()), peaks, biome
+# NOTE: these gates read the coarse 48x24 MERCATOR here; the engine actually
+# gates on the full-res ~1920x960 CONTOUR (SEED-OV/WED5B). This is a density
+# proxy for the ranked LIST; exact per-deposit placement is the full-res job.
 
 # element record-id -> market value (FIELDS00 !ELEMENT table)
 EV = {1:44,2:56,3:52,4:16,5:24,6:100,7:76,8:12,9:8,10:40,11:64,12:32,13:20,
       14:80,15:84,16:60,17:88,18:72,19:56,20:48,21:68,22:28}
+# WF0C7 top-10% "surprise" deposit: a random element 1..22 EXCLUDING endurium(6).
+# Expected value of that uniform pick over the remaining 21 elements:
+_EV_SURPRISE = sum(v for k,v in EV.items() if k!=6)/21.0
 ENAME = {1:"aluminum",2:"antimony",3:"chromium",4:"cobalt",5:"copper",6:"ENDURIUM",
       7:"gold",8:"iron",9:"lead",10:"magnesium",11:"mercury",12:"molybdenum",
       13:"nickel",14:"platinum",15:"plutonium",16:"promethium",17:"RODINIUM",
@@ -61,9 +70,14 @@ def colony(d):
 def mineral(d):
     if d["surftype"] == 1:                    # gas giant: no surface at all
         return 0, 0
-    # WF0F7 picks the deposit's element by RRND(0,100): <50 -> min1, <75 -> min2,
-    # else min3. So expected deposit value uses the exact 50/25/25 mix.
-    mix = 0.50*EV.get(d["min1"],0) + 0.25*EV.get(d["min2"],0) + 0.25*EV.get(d["min3"],0)
+    # WF0F7 picks each deposit's element by r=RRND(0,100):
+    #   r<50 -> min1, r<75 -> min2, r<90 -> min3, r>=90 -> WF0C7 (surprise).
+    # WF0C7: if min1 != endurium(6) -> a RANDOM element (1..22 excl 6); else
+    # endurium. So the split is 50/25/15/10, and the top 10% is a random
+    # element unless min1 is endurium (then it's endurium, EV 100).
+    ev_surprise = EV[6] if d["min1"] == 6 else _EV_SURPRISE
+    mix = (0.50*EV.get(d["min1"],0) + 0.25*EV.get(d["min2"],0)
+           + 0.15*EV.get(d["min3"],0) + 0.10*ev_surprise)
     # recoverable tonnage = mountainous area (elev>63) x deposit density
     # (count ~ PLAN-MIN), cargo-capped. No mountains -> ~no minerals.
     tons=min(CARGO, d["_peaks"]*8) * (d["min"]/255.0)
@@ -73,10 +87,11 @@ def dist_mult(x,y):
     return 1.0 + math.hypot(x-ARTH[0], y-ARTH[1])/3.0
 
 def bio(d):
-    # capturable life scales with roamable LAND (not just nominal density) and
-    # is worth more far from Arth; but a hold only fits so many creatures, so
-    # cap it like a cargo run (it shouldn't dwarf a colony find).
-    raw = (d["life"]/255.0) * d["_land"] * dist_mult(d["x"],d["y"]) * 2000
+    # capturable life scales with the MID-elevation biome area (WED79/WED8B
+    # gate life to elev 32..64, not all land) and PLAN-LIFE density, and is
+    # worth more far from Arth; a hold only fits so many creatures, so cap it
+    # like a cargo run (it shouldn't dwarf a colony find).
+    raw = (d["life"]/255.0) * d["_biome"] * dist_mult(d["x"],d["y"]) * 2000
     return min(int(raw), 45000)
 
 rows=[]
@@ -87,7 +102,7 @@ with open(ROOT/"tools/planet_extract/_planets.csv") as f:
            "life","min","coldest","warmest","activity","density","atmo","hydro",
            "min1","min2","min3")}
         d["seed"]=r["seed"]
-        d["_land"], d["_peaks"] = terrain(int(r["seed"],0))
+        d["_land"], d["_peaks"], d["_biome"] = terrain(int(r["seed"],0))
         d["colony"]=colony(d); d["mineral"],d["best_ev"]=mineral(d); d["bio"]=bio(d)
         d["total"]=d["colony"]+d["mineral"]+d["bio"]
         rows.append(d)
