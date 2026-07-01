@@ -102,7 +102,7 @@
 <script>
 const DATA = /*__DATA__*/;
 // ------------------------------------------------------------------ constants
-const MAPMAXY = 250;                 // 0,0 is lower-left; galaxy is a 0..250 square
+const MAPMAXY = 220;                 // 0,0 is lower-left; galaxy is 250 wide x 220 tall
 const NEB_R = 29/24;                 // map-unit radius per nebula species class
 const NEB_COLOR = 0x3f96eb;
 const SURF_COL = {1:0xc9b98a,2:0x3a78e0,3:0xdfe8ff,4:0xff6a30,5:0xb07a4a};
@@ -142,7 +142,11 @@ const hud   = new PIXI.Graphics(); app.stage.addChild(hud);   // redrawn each fr
 const hudTxt= new PIXI.Container(); app.stage.addChild(hudTxt);// Pn / labels
 
 let cam = {x:125, y:110, scale:3.0};      // map-x, map-y at screen center; px/unit
-let camTarget = {...cam};
+// Zoom eases SCALE toward zoomTarget while pinning `anchor` (a map point wx,wy
+// held at screen point sx,sy) -> the view zooms straight at the anchor, no
+// diagonal slide. Panning moves cam.x/cam.y directly.
+let zoomTarget = cam.scale;
+let anchor = null;                         // {sx,sy,wx,wy} or null when idle
 let selPlanet=null, hoverPlanet=null, hoverSys=null;
 let hitList=[];                            // {sx,sy,r,kind,ref} for click tests
 
@@ -189,9 +193,12 @@ function clampCamObj(o){
   return o;
 }
 function clampCam(){ clampCamObj(cam); }
-function fitGalaxy(){
-  cam={x:GCX,y:GCY,scale:minScale()}; clampCam(); camTarget={...cam};
+// instant fit (used only at boot before the tween helpers matter)
+function fitGalaxyNow(){
+  cam={x:GCX,y:GCY,scale:minScale()}; clampCam();
+  zoomTarget=cam.scale; anchor=null; focusTween=null;
 }
+// animated fit: zoom out to the whole galaxy, gliding its center to the screen.
 function placeScaled(){                     // nebulae/grid live in a scaled layer
   worldScaled.scale.set(cam.scale,cam.scale);
   worldScaled.position.set(sw()/2 - cam.x*cam.scale,
@@ -204,13 +211,11 @@ function drawScaled(){
   // grid lines on the 25-unit spacing, spanning the padded bounds. worldScaled
   // draws in flipped y (container-y = MAPMAXY - map-y), so map-y goes through FY.
   const FY = my => (MAPMAXY - my);
-  const xs=new Set([GX0,GX1]), ys=new Set([GY0,GY1]);
-  for(let gx=0;gx<=GX1;gx+=25) xs.add(gx);
-  for(let gx=-25;gx>=GX0;gx-=25) xs.add(gx);
-  for(let gy=0;gy<=GY1;gy+=25) ys.add(gy);
-  for(let gy=-25;gy>=GY0;gy-=25) ys.add(gy);
-  for(const gx of xs){gGrid.moveTo(gx,FY(GY0));gGrid.lineTo(gx,FY(GY1));}
-  for(const gy of ys){gGrid.moveTo(GX0,FY(gy));gGrid.lineTo(GX1,FY(gy));}
+  // even grid with lines landing exactly on BOTH map edges (0 and the extent):
+  // x split into NX equal columns over 0..250, y into NY equal rows over 0..220.
+  const NX=10, NY=10, STEPX=250/NX, STEPY=MAPMAXY/NY;
+  for(let i=0;i<=NX;i++){const gx=i*STEPX; gGrid.moveTo(gx,FY(GY0));gGrid.lineTo(gx,FY(GY1));}
+  for(let i=0;i<=NY;i++){const gy=i*STEPY; gGrid.moveTo(GX0,FY(gy));gGrid.lineTo(GX1,FY(gy));}
   gNeb.clear(); gNeb.beginFill(NEB_COLOR,1);   // flat solid discs like the poster
   for(const [x,y,rad] of DATA.nebulae) gNeb.drawCircle(x, MAPMAXY-y, NEB_R*rad);
   gNeb.endFill();
@@ -297,11 +302,27 @@ function updateCoord(e){
     coordEl.textContent=`${Math.round(m.x)}, ${Math.round(m.y)}`;
   }
 }
-// center on a system and zoom so its disc fills ~the screen (the ticker eases
-// the live camera to this target).
+// A TIME-BASED eased tween (real seconds, so it's the same speed regardless of
+// framerate). Scale goes s0->s1 while the anchored map point (wx,wy) glides from
+// screen (sx0,sy0) to (cx,cy), both on one smoothstep clock -> even-paced.
+let focusTween=null;                         // {t, ms, secs, s0,s1, wx,wy, sx0,sy0, cx,cy}
+function startTween(s1, wx,wy, sx0,sy0, cx,cy, secs){
+  anchor=null;
+  focusTween={ t:0, ms:0, secs, s0:cam.scale, s1, wx,wy, sx0,sy0, cx,cy };
+  zoomTarget=s1;
+}
 function focusSystem(s){
   const fill=(Math.min(sw(),shh())*0.45)/TILE_R;
-  camTarget=clampCamObj({x:s.x, y:s.y, scale:Math.max(cam.scale, fill)});
+  const p=proj(s.x,s.y);                     // where the system is on screen NOW
+  startTween(Math.max(cam.scale, Math.min(maxScale(), fill)),
+             s.x, s.y, p.x, p.y, sw()/2, shh()/2, 1.5);   // ~1.5s home-in
+}
+// animated "fit galaxy": zoom out to minScale with the galaxy center gliding to
+// the screen center. Anchor = galaxy center, held at its current screen spot ->
+// eased to screen center as it zooms out.
+function fitGalaxy(){
+  const p=proj(GCX,GCY);
+  startTween(minScale(), GCX, GCY, p.x, p.y, sw()/2, shh()/2, 1.2);
 }
 app.view.addEventListener('pointerdown',e=>{dragging=true;dragMoved=false;last={x:e.clientX,y:e.clientY};});
 window.addEventListener('pointerup',e=>{if(dragging&&!dragMoved)handleClick(e);dragging=false;});
@@ -310,10 +331,9 @@ window.addEventListener('pointermove',e=>{
     const dx=e.clientX-last.x,dy=e.clientY-last.y;
     if(Math.abs(dx)+Math.abs(dy)>3)dragMoved=true;
     last={x:e.clientX,y:e.clientY};
-    // drag pans 1:1 and instantly (no ease); keep target in sync so the ticker
-    // doesn't pull it back.
+    // drag pans 1:1 instantly and cancels any in-progress zoom/tween.
     cam.x-=dx/cam.scale; cam.y+=dy/cam.scale; clampCam();
-    camTarget.x=cam.x; camTarget.y=cam.y; camTarget.scale=cam.scale;
+    zoomTarget=cam.scale; anchor=null; focusTween=null;
   } else {
     const {x,y}=localXY(e); let best=null,bd=1e9;
     for(const h of hitList){const d=(h.sx-x)**2+(h.sy-y)**2;if(d<bd){bd=d;best=h;}}
@@ -328,13 +348,12 @@ app.view.addEventListener('pointerleave',()=>{coordEl.style.display='none';hover
 app.view.addEventListener('wheel',e=>{
   e.preventDefault();
   const {x:mx,y:my}=localXY(e);
-  // zoom the TARGET toward the cursor; the ticker eases the live camera to it.
-  const t=camTarget;
-  const w0={x:t.x+(mx-sw()/2)/t.scale, y:t.y-(my-shh()/2)/t.scale};   // map pt under cursor
-  t.scale=Math.max(minScale(),Math.min(maxScale(), t.scale*(e.deltaY<0?1.15:1/1.15)));
-  const w1={x:t.x+(mx-sw()/2)/t.scale, y:t.y-(my-shh()/2)/t.scale};
-  t.x+=w0.x-w1.x; t.y+=w0.y-w1.y;
-  clampCamObj(t);
+  // Only the SCALE target changes on the wheel; the ticker keeps the map point
+  // under the cursor pinned to that screen spot as it eases -- so the zoom goes
+  // STRAIGHT toward the cursor instead of sliding in at an angle.
+  focusTween=null;                          // wheel takes over from any focus tween
+  zoomTarget=Math.max(minScale(),Math.min(maxScale(), zoomTarget*(e.deltaY<0?1.15:1/1.15)));
+  anchor={sx:mx, sy:my, wx:screenToMap(mx,my).x, wy:screenToMap(mx,my).y};
 },{passive:false});
 function handleClick(e){
   const {x,y}=localXY(e); let best=null,bd=1e9;
@@ -346,11 +365,29 @@ function handleClick(e){
 
 // ------------------------------------------------------------------ render loop
 app.ticker.add(()=>{
-  // single mover: ease the live camera toward the (already-clamped) target.
-  const k=0.2;
-  cam.x+=(camTarget.x-cam.x)*k; cam.y+=(camTarget.y-cam.y)*k;
-  cam.scale+=(camTarget.scale-cam.scale)*k;
-  clampCam();                               // keep the eased camera legal too
+  if(focusTween){
+    // time-based eased tween (real seconds): even-paced zoom + glide-to-center.
+    const f=focusTween;
+    f.ms += app.ticker.deltaMS;
+    f.t = Math.min(1, f.ms/(f.secs*1000));
+    const e=f.t*f.t*(3-2*f.t);              // smoothstep
+    cam.scale=f.s0+(f.s1-f.s0)*e;
+    const sx=f.sx0+(f.cx-f.sx0)*e, sy=f.sy0+(f.cy-f.sy0)*e;
+    cam.x=f.wx-(sx-sw()/2)/cam.scale;
+    cam.y=f.wy+(sy-shh()/2)/cam.scale;
+    if(f.t>=1) focusTween=null;
+  } else {
+    // wheel/idle: exponential ease of SCALE toward zoomTarget, anchor pinned.
+    const ns=cam.scale+(zoomTarget-cam.scale)*0.18;
+    if(Math.abs(ns-cam.scale)>1e-4 && anchor){
+      cam.scale=ns;
+      cam.x = anchor.wx - (anchor.sx - sw()/2)/cam.scale;
+      cam.y = anchor.wy + (anchor.sy - shh()/2)/cam.scale;
+    } else {
+      cam.scale=ns; anchor=null;
+    }
+  }
+  clampCam();                               // keep the camera legal (cover + bounds)
   placeScaled(); drawHUD();
 });
 
@@ -474,11 +511,11 @@ drawScaled(); buildList(); placeScaled(); drawHUD();
 // Fit AFTER the renderer has laid out. On first load resizeTo hasn't sized the
 // canvas yet, so an immediate fitGalaxy() uses a stale (small) viewport. Wait
 // two frames for a stable size, then fit once.
-requestAnimationFrame(()=>requestAnimationFrame(()=>fitGalaxy()));
+requestAnimationFrame(()=>requestAnimationFrame(()=>fitGalaxyNow()));
 // on resize, keep the galaxy covering the viewport (floor scale + clamp), but
 // DON'T yank the user's position back to the full-galaxy fit.
 addEventListener('resize', ()=>{
-  clampCamObj(camTarget); clampCam();
+  clampCam(); zoomTarget=Math.max(minScale(),Math.min(maxScale(),zoomTarget)); anchor=null;
 });
 </script>
 </body>
