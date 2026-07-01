@@ -58,6 +58,23 @@ for m in re.finditer(r"\.instanceoffset=0x([0-9a-f]+), \.starsystemoffset=0x[0-9
     if (x,y) in systems: systems[(x,y)]["planets"][orb]=p
     planets_by_key[(x,y,orb)]=p
 
+# ---------- nebulae (_nebulae.csv: map-scale x,y + radius class 1..10) ----------
+# Extracted from the real engine (INST-X/INST-Y at *MAPSCALE, radius=@INST-SPECIES).
+# These are the blue clouds on the printed Starflight starmap.
+nebulae=[]
+nebp=ROOT/"tools/planet_extract/_nebulae.csv"
+if nebp.exists():
+    for r in csv.DictReader(open(nebp)):
+        nebulae.append((int(r["x"]),int(r["y"]),int(r["radius"])))
+
+# Galaxy extent (0,0 is the LOWER-left corner, matching the printed starmap).
+MAPMAXY = 220   # game hyperspace is a 0..255 grid; systems top out ~217
+# Nebula render: engine radius = 29*species screen-px; on the full-galaxy
+# STARMAP that projects to ~24 px per map unit -> 1.2*species map-unit radius,
+# which matches the printed poster's blob sizes. Flat single color (no gradient).
+NEB_R_PER_SPECIES = 29.0/24.0    # = 1.2 map units of radius per species class
+NEB_COLOR = "#3f96eb"
+
 # ---------- attributes (_planets.csv) ----------
 attrs={}
 csvp=ROOT/"tools/planet_extract/_planets.csv"
@@ -140,7 +157,12 @@ class App:
         self.root=root; root.title("Starflight Galaxy Explorer")
         root.configure(bg="#0a0a1e")
         self.sel_sys=None; self.sel_planet=None
-        self.map_scale=3.2; self.map_ox=40; self.map_oy=20; self.drag=None
+        # square viewport so the galaxy keeps its aspect ratio (it's a ~256x256
+        # grid). map_scale = pixels per game unit; ox/oy = screen origin.
+        self.MAPW=self.MAPH=700
+        self.map_scale=2.9; self.drag=None
+        self.map_ox=20; self.map_oy=20
+        self.map_center(125,109)   # center roughly on the galaxy
 
         # left: search + list
         left=tk.Frame(root,bg="#0a0a1e"); left.grid(row=0,column=0,sticky="ns",padx=4,pady=4)
@@ -152,7 +174,7 @@ class App:
         self.lb.bind("<<ListboxSelect>>",self.on_list)
 
         # center: star map
-        self.map=tk.Canvas(root,width=560,height=740,bg="#04040f",highlightthickness=0)
+        self.map=tk.Canvas(root,width=self.MAPW,height=self.MAPH,bg="#04040f",highlightthickness=0)
         self.map.grid(row=0,column=1,padx=4,pady=4)
         self.map.bind("<ButtonPress-1>",self.map_press)
         self.map.bind("<B1-Motion>",self.map_move)
@@ -190,11 +212,27 @@ class App:
         self.sel_planet=planets_by_key.get((x,y,orb)); self.draw_surface(); self.show_info()
 
     # ---- star map ----
-    def W2S(self,x,y): return x*self.map_scale+self.map_ox, y*self.map_scale+self.map_oy
+    # World->screen. 0,0 is the LOWER-left corner, so Y is flipped: a larger
+    # game-y maps to a smaller screen-y (higher on screen). Same scale on both
+    # axes keeps the galaxy's aspect ratio square.
+    def W2S(self,x,y):
+        return x*self.map_scale+self.map_ox, (MAPMAXY-y)*self.map_scale+self.map_oy
+    def S2W(self,sx,sy):
+        return (sx-self.map_ox)/self.map_scale, MAPMAXY-(sy-self.map_oy)/self.map_scale
     def map_center(self,x,y):
-        self.map_ox=280-x*self.map_scale; self.map_oy=370-y*self.map_scale
+        self.map_ox=self.MAPW/2-x*self.map_scale
+        self.map_oy=self.MAPH/2-(MAPMAXY-y)*self.map_scale
     def draw_map(self):
         self.map.delete("all")
+        # nebula backdrop first (behind stars): flat blue discs like the printed
+        # starmap. The engine's ?IN-NEB / render code uses radius = 29*species
+        # rendered pixels; on the full-galaxy STARMAP view that is ~18 px per map
+        # unit, so radius = 29*species/18 = 1.6*species map units (matches the
+        # poster's blob proportions). One solid color, no gradient.
+        for (x,y,rad) in nebulae:
+            px,py=self.W2S(x,y)
+            r=NEB_R_PER_SPECIES*rad*self.map_scale
+            self.map.create_oval(px-r,py-r,px+r,py+r,fill=NEB_COLOR,outline="")
         for (x,y),s in systems.items():
             px,py=self.W2S(x,y); r=2.5
             col=CLASS_COLOR.get(s["cls"],"#888")
@@ -203,7 +241,14 @@ class App:
             px,py=self.W2S(*self.sel_sys)
             self.map.create_oval(px-6,py-6,px+6,py+6,outline="#0ff",width=2)
         self.map.create_text(6,6,anchor="nw",fill="#8af",font=("Consolas",8),
-            text="drag=pan  wheel=zoom  click=system")
+            text="drag=pan  wheel=zoom  click=system   (0,0 = lower-left)")
+        # axis ticks so orientation is obvious
+        for gx in range(0,251,50):
+            px,_=self.W2S(gx,0); self.map.create_text(px,self.MAPH-8,
+                fill="#456",font=("Consolas",7),text=str(gx))
+        for gy in range(0,201,50):
+            _,py=self.W2S(0,gy); self.map.create_text(14,py,
+                fill="#456",font=("Consolas",7),text=str(gy))
     def map_press(self,e): self.drag=(e.x,e.y,self.map_ox,self.map_oy,False)
     def map_move(self,e):
         if self.drag:

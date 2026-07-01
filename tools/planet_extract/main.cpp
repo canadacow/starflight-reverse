@@ -16,6 +16,7 @@
 #include "../../src/emul/call.h"
 #include "../../src/patch/patch.h"
 #include "starsystem.h"     // planets[] catalog (seed/system/orbit per planet)
+#include "../../src/emul/instance.h"  // instances{} map + SF_INSTANCE_NEBULA
 
 // --- live, flushed heartbeat so progress is visible WITHOUT blocking the
 //     shell: tail tools/planet_extract/_progress.txt in another window.
@@ -36,6 +37,12 @@ static void HB(const char* fmt, ...)
 extern void GraphicsPushKey(uint16_t);  // gfxstub: enqueue a key
 extern void g_keys_clear();             // gfxstub: drop unconsumed keys
 static bool g_err = false;              // set when a step errors / runs too long
+static void Boot();                     // fwd (used by DumpNebulae on recovery)
+
+// call.cpp internals reused to walk instances exactly like the map-draw code:
+// SET-CURRENT the instance, then read its opened record at 0x63ef+field.
+void ForthPushCurrent(uint32_t iaddr);  // >C + SET-CURRENT (opens record)
+void ForthPopCurrent();                 // CDROP
 
 // Drive the FORTH until KEY-on-empty returns CHARINPUT (input drained), it
 // dies, or a SINGLE command exceeds the per-call watchdog (so it can never
@@ -124,6 +131,41 @@ static void ReadPlanet(const PLANETENTRY& p)
     fflush(g_csv);
 }
 
+// Dump every NEBULA instance's map center + radius class. Each nebula is an
+// instance record in the loaded STAR image; its screen position lives in the
+// INST-X / INST-Y fields (the same +0xd/+0xf that call.cpp reads via
+// Read16(0x63ef+0xd/0xf)), and #ID-NEBULA uses @INST-SPECIES as the radius
+// selector (species 1..10 -> small dot .. huge blob). We set each nebula as
+// the current instance with the game's own `<addr> 1.5B >C+S` idiom, then read
+// the record fields straight out of emulator memory. No planet setup, so this
+// never touches PLAN-RUL and can't trip the Arth hang.
+static void DumpNebulae(const char* path)
+{
+    FILE* f = fopen(path, "w");
+    fprintf(f, "x,y,radius\n");
+    int count = 0;
+    for (const auto& kv : instances)
+    {
+        const INSTANCEENTRY& e = kv.second;
+        if (e.classType != SF_INSTANCE_NEBULA) continue;
+        // Open this nebula as the current instance, then read INST-X/INST-Y out
+        // of the opened record buffer at 0x63ef+0xd/0xf -- the exact bytes the
+        // shipped map-draw loop reads (call.cpp Read16(0x63ef+0xd/0xf)). The
+        // radius selector is the instance species (#ID-NEBULA = @INST-SPECIES),
+        // which we already have statically in the instance table.
+        ForthPushCurrent((uint32_t)e.instanceoffset);
+        int x = (short)Read16(0x63ef + 0xd);
+        int y = (short)Read16(0x63ef + 0xf);
+        ForthPopCurrent();
+        // instance coords are stored at *MAPSCALE (=8) resolution; the game
+        // draws them as INST-X @ *MAPSCALE / to get 0..255 map cells.
+        fprintf(f, "%d,%d,%d\n", x / 8, y / 8, e.species);
+        ++count;
+    }
+    fflush(f); fclose(f);
+    HB("DONE nebulae: %d -> %s", count, path);
+}
+
 // Cold-boot the FORTH (also used to recover after a planet errors out).
 static void Boot()
 {
@@ -146,6 +188,19 @@ int main(int argc, char** argv)
     HB("booting...");
     Boot();
     HB("BOOT OK");
+
+    // Nebula mode: dump the 70 nebula centers + radius classes, then exit.
+    if (argc > 1 && strcmp(argv[1], "neb") == 0) {
+        // Probe the WLD>SCR scale globals so we can convert the ?IN-NEB radius
+        // (29*species screen px) into map units. WLD>SCR does:
+        //   scr = (wld - LLDEST) * PIXden / PIXnum + VIS   [from SCR_to_WLD inv]
+        // so px-per-worldunit = PIXden/PIXnum. inst-x is stored *MAPSCALE(8).
+        HB("SCALE x: num=0x6213=%d den=0x6211=%d  y: num=0x6223=%d den=0x6221=%d",
+           (short)Read16(0x6213), (short)Read16(0x6211),
+           (short)Read16(0x6223), (short)Read16(0x6221));
+        DumpNebulae("tools/planet_extract/_nebulae.csv");
+        return 0;
+    }
 
     g_csv = fopen("tools/planet_extract/_planets.csv", "w");
     fprintf(g_csv, "x,y,orbit,species,seed,surftype,mass,life,min,"
