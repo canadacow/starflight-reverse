@@ -175,16 +175,20 @@ const GW=GX1-GX0, GH=GY1-GY0, GCX=(GX0+GX1)/2, GCY=(GY0+GY1)/2;
 // smallest zoom = COVER the viewport (galaxy fills the whole screen, both axes),
 // so zooming out can never free a horizontal or vertical edge from the viewport.
 function minScale(){ return Math.max(sw()/GW, shh()/GH); }
-// keep the galaxy covering the viewport: clamp the camera center so no edge
-// pulls inside the screen. Half the viewport in map units per axis:
-function clampCam(){
-  const halfX=sw()/2/cam.scale, halfY=shh()/2/cam.scale;
-  // x center allowed range so [GX0,GX1] always spans the screen width
-  if(halfX>=GW/2) cam.x=GCX;                       // galaxy narrower than view -> center
-  else cam.x=Math.min(GX1-halfX, Math.max(GX0+halfX, cam.x));
-  if(halfY>=GH/2) cam.y=GCY;
-  else cam.y=Math.min(GY1-halfY, Math.max(GY0+halfY, cam.y));
+// largest zoom = one 0.5-unit system disc fills ~the screen (system fills view)
+function maxScale(){ return (Math.min(sw(),shh())*0.5)/TILE_R; }
+// keep the galaxy covering the viewport: clamp a {x,y,scale} camera so no edge
+// pulls inside the screen and it's never zoomed out past the cover scale.
+// Operates in place on any cam-like object; used for both the target and the
+// live (eased) camera so the two never disagree.
+function clampCamObj(o){
+  o.scale=Math.max(minScale(), Math.min(maxScale(), o.scale));
+  const halfX=sw()/2/o.scale, halfY=shh()/2/o.scale;
+  o.x = (halfX>=GW/2) ? GCX : Math.min(GX1-halfX, Math.max(GX0+halfX, o.x));
+  o.y = (halfY>=GH/2) ? GCY : Math.min(GY1-halfY, Math.max(GY0+halfY, o.y));
+  return o;
 }
+function clampCam(){ clampCamObj(cam); }
 function fitGalaxy(){
   cam={x:GCX,y:GCY,scale:minScale()}; clampCam(); camTarget={...cam};
 }
@@ -293,11 +297,11 @@ function updateCoord(e){
     coordEl.textContent=`${Math.round(m.x)}, ${Math.round(m.y)}`;
   }
 }
-// center on a system and zoom in enough that its star disc is fully detailed
+// center on a system and zoom so its disc fills ~the screen (the ticker eases
+// the live camera to this target).
 function focusSystem(s){
-  // center on the system and zoom so its disc fills ~the screen (system view)
   const fill=(Math.min(sw(),shh())*0.45)/TILE_R;
-  camTarget={x:s.x, y:s.y, scale:Math.max(cam.scale, fill)};
+  camTarget=clampCamObj({x:s.x, y:s.y, scale:Math.max(cam.scale, fill)});
 }
 app.view.addEventListener('pointerdown',e=>{dragging=true;dragMoved=false;last={x:e.clientX,y:e.clientY};});
 window.addEventListener('pointerup',e=>{if(dragging&&!dragMoved)handleClick(e);dragging=false;});
@@ -306,7 +310,10 @@ window.addEventListener('pointermove',e=>{
     const dx=e.clientX-last.x,dy=e.clientY-last.y;
     if(Math.abs(dx)+Math.abs(dy)>3)dragMoved=true;
     last={x:e.clientX,y:e.clientY};
-    cam.x-=dx/cam.scale; cam.y+=dy/cam.scale; clampCam(); camTarget={...cam};
+    // drag pans 1:1 and instantly (no ease); keep target in sync so the ticker
+    // doesn't pull it back.
+    cam.x-=dx/cam.scale; cam.y+=dy/cam.scale; clampCam();
+    camTarget.x=cam.x; camTarget.y=cam.y; camTarget.scale=cam.scale;
   } else {
     const {x,y}=localXY(e); let best=null,bd=1e9;
     for(const h of hitList){const d=(h.sx-x)**2+(h.sy-y)**2;if(d<bd){bd=d;best=h;}}
@@ -321,13 +328,13 @@ app.view.addEventListener('pointerleave',()=>{coordEl.style.display='none';hover
 app.view.addEventListener('wheel',e=>{
   e.preventDefault();
   const {x:mx,y:my}=localXY(e);
-  const w0=screenToMap(mx,my);
-  // max zoom: a 0.5-unit disc fills ~the screen half-height (system fills screen)
-  // min zoom: the galaxy exactly fills the viewport (never smaller than screen)
-  const maxScale=(Math.min(sw(),shh())*0.5)/TILE_R;
-  cam.scale=Math.max(minScale(),Math.min(maxScale,cam.scale*(e.deltaY<0?1.15:1/1.15)));
-  const w1=screenToMap(mx,my);
-  cam.x+=w0.x-w1.x; cam.y+=w0.y-w1.y; clampCam(); camTarget={...cam};
+  // zoom the TARGET toward the cursor; the ticker eases the live camera to it.
+  const t=camTarget;
+  const w0={x:t.x+(mx-sw()/2)/t.scale, y:t.y-(my-shh()/2)/t.scale};   // map pt under cursor
+  t.scale=Math.max(minScale(),Math.min(maxScale(), t.scale*(e.deltaY<0?1.15:1/1.15)));
+  const w1={x:t.x+(mx-sw()/2)/t.scale, y:t.y-(my-shh()/2)/t.scale};
+  t.x+=w0.x-w1.x; t.y+=w0.y-w1.y;
+  clampCamObj(t);
 },{passive:false});
 function handleClick(e){
   const {x,y}=localXY(e); let best=null,bd=1e9;
@@ -339,11 +346,11 @@ function handleClick(e){
 
 // ------------------------------------------------------------------ render loop
 app.ticker.add(()=>{
+  // single mover: ease the live camera toward the (already-clamped) target.
   const k=0.2;
   cam.x+=(camTarget.x-cam.x)*k; cam.y+=(camTarget.y-cam.y)*k;
   cam.scale+=(camTarget.scale-cam.scale)*k;
-  if(cam.scale<minScale()) cam.scale=minScale();  // never smaller than viewport
-  clampCam();                               // galaxy always covers the viewport
+  clampCam();                               // keep the eased camera legal too
   placeScaled(); drawHUD();
 });
 
@@ -471,7 +478,7 @@ requestAnimationFrame(()=>requestAnimationFrame(()=>fitGalaxy()));
 // on resize, keep the galaxy covering the viewport (floor scale + clamp), but
 // DON'T yank the user's position back to the full-galaxy fit.
 addEventListener('resize', ()=>{
-  cam.scale=Math.max(minScale(),cam.scale); clampCam(); camTarget={...cam};
+  clampCamObj(camTarget); clampCam();
 });
 </script>
 </body>
