@@ -40,6 +40,10 @@
     pointer-events:none;text-shadow:0 1px 3px #000}
   .badge{position:absolute;right:10px;top:8px;color:#6f7fb0;font-size:11px;
     pointer-events:none;text-align:right;text-shadow:0 1px 3px #000}
+  .coord{position:absolute;pointer-events:none;display:none;
+    font:11px/1.2 Consolas,monospace;color:#cfe0ff;background:rgba(8,11,28,.85);
+    border:1px solid var(--edge);border-radius:5px;padding:2px 6px;
+    transform:translate(14px,14px);white-space:nowrap;z-index:5}
   .backbtn{position:absolute;left:10px;bottom:10px;padding:6px 12px;border-radius:8px;
     background:var(--panel2);border:1px solid var(--edge);color:var(--ink);cursor:pointer;
     display:none;font-size:12px}
@@ -75,9 +79,10 @@
   </div>
   <div class="col center">
     <div id="stage"></div>
-    <div class="hint" id="hint">drag = pan &nbsp; wheel = zoom &nbsp; click a system &nbsp; (0,0 lower-left)</div>
+    <div class="hint" id="hint">drag = pan &nbsp; wheel = zoom in on a system &nbsp; click a planet &nbsp; (0,0 lower-left)</div>
     <div class="badge" id="badge"></div>
-    <button class="backbtn" id="back">&larr; back to galaxy</button>
+    <div class="coord" id="coord"></div>
+    <button class="backbtn show" id="back">&#8862; fit galaxy</button>
   </div>
   <div class="col right">
     <div class="sec">
@@ -108,6 +113,8 @@ const sysByKey = new Map(systems.map(s=>[s.x+','+s.y,s]));
 const planetList = [];
 for(const s of systems) for(const p of s.planets)
   planetList.push({s,p, key:s.x+','+s.y+' o'+p.orbit});
+// stable, human-sensible order: by system x, then y, then orbit
+planetList.sort((a,b)=> a.s.x-b.s.x || a.s.y-b.s.y || a.p.orbit-b.p.orbit);
 // decode a base64 string to a Uint8Array
 function b64(s){const bin=atob(s);const u=new Uint8Array(bin.length);
   for(let i=0;i<bin.length;i++)u[i]=bin.charCodeAt(i);return u;}
@@ -136,18 +143,23 @@ const hudTxt= new PIXI.Container(); app.stage.addChild(hudTxt);// Pn / labels
 
 let cam = {x:125, y:110, scale:3.0};      // map-x, map-y at screen center; px/unit
 let camTarget = {...cam};
-// fit the whole galaxy (0..250 x 0..220) into the viewport with a little margin
-function fitGalaxy(){
-  const s=Math.min(sw()/260, shh()/230);
-  cam={x:125,y:110,scale:s}; camTarget={...cam};
-}
-let mode='galaxy', curSys=null, selPlanet=null, hoverSys=null;
+let selPlanet=null, hoverPlanet=null, hoverSys=null;
 let hitList=[];                            // {sx,sy,r,kind,ref} for click tests
+
+// Systems sit on a 1-unit integer grid, one per 1x1 tile. So each system's disc
+// = 0.5 MAP UNITS radius: it exactly fills its tile and can NEVER overlap a
+// neighbour. The whole orbital system is drawn inside that disc. Zoom out -> the
+// half-unit disc is a dot; zoom in -> it grows to fill the tile / the screen.
+const TILE_R = 0.5;                           // system disc radius, MAP units (half tile)
+const SYS_FILL = 0.9;                         // outer orbit as fraction of the disc
+const DOT_MIN = 2.0;                          // floor screen radius so far systems show
+function maxOrbit(s){ let m=1; for(let b=0;b<8;b++) if(s.mask&(1<<b)) m=b+1; return m; }
+function occSlots(mask){const o=[];for(let b=0;b<8;b++)if(mask&(1<<b))o.push(b+1);return o;}
+function planetAngle(seed){return (seed*2.399558)%(Math.PI*2);}
 
 const sw = ()=>app.renderer.width /(window.devicePixelRatio||1);
 const shh= ()=>app.renderer.height/(window.devicePixelRatio||1);
-// map(x,y, 0,0 lower-left) -> screen px
-function proj(x,y){
+function proj(x,y){                         // map -> screen px (0,0 lower-left)
   return { x: sw()/2 + (x-cam.x)*cam.scale,
            y: shh()/2 + ((MAPMAXY-y)-(MAPMAXY-cam.y))*cam.scale };
 }
@@ -155,133 +167,147 @@ function screenToMap(mx,my){
   return { x: cam.x + (mx-sw()/2)/cam.scale,
            y: cam.y - (my-shh()/2)/cam.scale };
 }
-// keep the scaled layer (nebulae/grid) aligned with the camera
-function placeScaled(){
+function fitGalaxy(){
+  const s=Math.min(sw()/260, shh()/230);
+  cam={x:125,y:110,scale:s}; camTarget={...cam};
+}
+function placeScaled(){                     // nebulae/grid live in a scaled layer
   worldScaled.scale.set(cam.scale,cam.scale);
   worldScaled.position.set(sw()/2 - cam.x*cam.scale,
                            shh()/2 - (MAPMAXY-cam.y)*cam.scale);
 }
-function occSlots(mask){const o=[];for(let b=0;b<8;b++)if(mask&(1<<b))o.push(b+1);return o;}
-function planetAngle(seed){return (seed*2.399558)%(Math.PI*2);}
 
-// -------- static scaled layer (built once) --------
+// -------- static scaled layer (nebulae + grid, in map units) --------
 function drawScaled(){
   gGrid.clear(); gGrid.lineStyle(0.5,0x121938,1);
   for(let gx=0;gx<=250;gx+=25){gGrid.moveTo(gx,0);gGrid.lineTo(gx,MAPMAXY);}
   for(let gy=0;gy<=MAPMAXY;gy+=25){gGrid.moveTo(0,gy);gGrid.lineTo(250,gy);}
-  // nebulae: flat SOLID discs in one color, like the printed starmap. A single
-  // fill at full opacity -> overlaps just merge into more solid blue (no
-  // semi-transparent blotching).
-  gNeb.clear();
-  gNeb.beginFill(NEB_COLOR,1);
+  gNeb.clear(); gNeb.beginFill(NEB_COLOR,1);   // flat solid discs like the poster
   for(const [x,y,rad] of DATA.nebulae) gNeb.drawCircle(x, MAPMAXY-y, NEB_R*rad);
   gNeb.endFill();
 }
 
-// -------- dynamic hud layer (fixed screen sizes; redrawn each frame) --------
+// -------- one simple rule: system disc = 0.5 map units, fills its tile --------
+// R (screen px) = TILE_R * cam.scale. Small R -> just a dot. As R grows the
+// orbital system fades in and fills the disc (which fills the tile). Never
+// overlaps a neighbour because the tile is 1 unit and the disc is half of it.
+const SHOW_LO=8, SHOW_HI=26;               // disc screen radius (px) to reveal detail
 function drawHUD(){
   hud.clear(); hitList.length=0;
   while(hudTxt.children.length) hudTxt.removeChildAt(0).destroy();
-  if(mode==='galaxy'){
-    // grid ticks are on the scaled layer; stars are fixed 2.6px dots
-    for(const s of systems){
-      const p=proj(s.x,s.y);
-      if(p.x<-20||p.x>sw()+20||p.y<-20||p.y>shh()+20) continue;
-      const c=DATA.classColor[s.cls]??0x8899bb;
-      if(s===hoverSys||s===curSys){
-        hud.lineStyle(1.5,0x66d9ff,1); hud.beginFill(c,1);
-        hud.drawCircle(p.x,p.y,4); hud.endFill(); hud.lineStyle(0);
-      } else {
-        hud.beginFill(c,1); hud.drawCircle(p.x,p.y,2.6); hud.endFill();
-      }
-      hitList.push({sx:p.x,sy:p.y,r:8,kind:'sys',ref:s});
-    }
-  } else if(curSys){
-    const s=curSys, occ=occSlots(s.mask), maxs=Math.max(1,...occ);
-    // system view is a self-contained diagram centered in the viewport (the
-    // galaxy backdrop is hidden), so it doesn't drift with the galaxy camera.
-    const c={x:sw()/2, y:shh()/2};
-    // ring radii in SCREEN px, evenly spread; one ring per occupied slot
-    const outer=Math.min(sw(),shh())*0.40, step=outer/(maxs+0.4);
-    hud.lineStyle(1,0x2b3550,1);
-    for(const slot of occ) hud.drawCircle(c.x,c.y,step*slot);
-    hud.lineStyle(0);
-    // sun
-    hud.beginFill(DATA.classColor[s.cls]??0xffcc00,1);
-    hud.lineStyle(1.5,0xfff0c0,0.9); hud.drawCircle(c.x,c.y,7); hud.endFill();
-    hud.lineStyle(0);
-    occ.forEach((slot,i)=>{
-      const rr=step*slot, pl=s.planets.find(q=>q.orbit===slot);
-      const seed=pl?pl.seed:slot*2654435761, a=planetAngle(seed);
-      const px=c.x+rr*Math.cos(a), py=c.y+rr*Math.sin(a);
-      const col=(pl&&pl.a)?(SURF_COL[pl.a.surftype]??0x8899bb):0x667088;
-      const sel=pl&&pl===selPlanet;
-      hud.lineStyle(sel?2:1,sel?0x66d9ff:0x0a0a14,1);
-      hud.beginFill(col,1); hud.drawCircle(px,py,sel?7:5.5); hud.endFill();
-      hud.lineStyle(0);
-      const t=new PIXI.Text('P'+(i+1),{fontFamily:'Consolas,monospace',
-        fontSize:11,fill:0x9fb4e6}); t.anchor.set(0.5,1); t.position.set(px,py-8);
-      hudTxt.addChild(t);
-      if(pl) hitList.push({sx:px,sy:py,r:10,kind:'planet',ref:pl});
-    });
-  }
-}
+  const W=sw(), H=shh();
+  const R = TILE_R*cam.scale;               // disc radius in screen px (fills the tile)
+  const t = Math.max(0,Math.min(1,(R-SHOW_LO)/(SHOW_HI-SHOW_LO)));   // detail fade
+  const rDraw = Math.max(DOT_MIN, R);
+  for(const s of systems){
+    const c=proj(s.x,s.y);
+    if(c.x<-rDraw-4||c.x>W+rDraw+4||c.y<-rDraw-4||c.y>H+rDraw+4) continue;
+    const starCol=DATA.classColor[s.cls]??0x8899bb;
+    const hov=(s===hoverSys);
 
-function setMode(m){
-  mode=m; const gal=(m==='galaxy');
-  // system view is a clean orbital diagram: hide the whole galaxy backdrop
-  // (nebulae + grid). Only the HUD (rings/sun/planets) shows.
-  worldScaled.visible=gal;
-  document.getElementById('back').classList.toggle('show',!gal);
-  document.getElementById('hint').style.opacity=gal?1:0.001;
-}
-function selectSystem(s){
-  curSys=s; setMode('system'); selPlanet=null;
-  // system diagram is screen-centered & self-contained; no camera move needed.
-  document.getElementById('badge').textContent=
-    `${s.x},${s.y}  class ${s.cls}  ${occSlots(s.mask).length} planets`;
-}
-function backToGalaxy(){
-  setMode('galaxy'); curSys=null; selPlanet=null;
-  // keep the galaxy camera where the user left it (don't yank back to default)
-  document.getElementById('badge').textContent='';
+    if(t<1){                                 // ---- star dot (fades out as detail grows)
+      hud.beginFill(starCol, 1-t);
+      hud.drawCircle(c.x,c.y, hov?rDraw+1:rDraw);
+      hud.endFill();
+      if(hov && t<0.5){
+        hud.lineStyle(1.2,0x66d9ff,0.9*(1-t)); hud.drawCircle(c.x,c.y,rDraw+3); hud.lineStyle(0);
+      }
+    }
+
+    if(t>0){                                 // ---- orbital system, fills the disc
+      const occ=occSlots(s.mask), maxs=maxOrbit(s);
+      const outer=R*SYS_FILL, step=outer/maxs;
+      hud.lineStyle(Math.max(1,R*0.006),0x2b3550,0.85*t);
+      for(const slot of occ) hud.drawCircle(c.x,c.y, step*slot);
+      hud.lineStyle(0);
+      // sun and planets both scale with the disc; the sun is always clearly
+      // bigger than a planet (no independent caps that would invert them).
+      const sunR = Math.max(2.5, R*0.07);
+      const pr   = Math.max(1.8, R*0.035);   // ~half the sun -> always smaller
+      hud.beginFill(starCol,1); hud.drawCircle(c.x,c.y, sunR); hud.endFill();
+      for(const slot of occ){
+        const rr=step*slot;
+        const pl=s.planets.find(q=>q.orbit===slot);
+        const seed=pl?pl.seed:slot*2654435761, a=planetAngle(seed);
+        const px=c.x+rr*Math.cos(a), py=c.y+rr*Math.sin(a);
+        const col=(pl&&pl.a)?(SURF_COL[pl.a.surftype]??0x8899bb):0x667088;
+        const sel=pl&&pl===selPlanet, hovp=pl&&pl===hoverPlanet;
+        hud.lineStyle(sel?2:0, sel?0x66d9ff:0, t);
+        hud.beginFill(col,t); hud.drawCircle(px,py, sel?pr+2:(hovp?pr+1:pr)); hud.endFill();
+        hud.lineStyle(0);
+        if(t>0.7 && R>36){
+          const lb=new PIXI.Text('P'+(occ.indexOf(slot)+1),
+            {fontFamily:'Consolas,monospace',fontSize:Math.min(11,R*0.05),fill:0x9fb4e6});
+          lb.anchor.set(0.5,1); lb.position.set(px,py-pr-2); lb.alpha=(t-0.7)/0.3;
+          hudTxt.addChild(lb);
+        }
+        if(pl) hitList.push({sx:px,sy:py,r:pr+4,kind:'planet',ref:pl});
+      }
+      if(t>0.6 && R>30){
+        const sl=new PIXI.Text(`${s.x},${s.y}  ${s.cls}`,
+          {fontFamily:'Consolas,monospace',fontSize:Math.min(13,R*0.06),fill:0xcfe0ff});
+        sl.anchor.set(0.5,1); sl.position.set(c.x, c.y-R-3); sl.alpha=(t-0.6)/0.4;
+        hudTxt.addChild(sl);
+      }
+    }
+    if(t<0.6) hitList.push({sx:c.x,sy:c.y,r:Math.max(9,rDraw),kind:'sys',ref:s});
+  }
 }
 
 // ------------------------------------------------------------------ interaction
 let dragging=false,dragMoved=false,last={x:0,y:0};
+const coordEl=document.getElementById('coord');
 function localXY(e){const r=app.view.getBoundingClientRect();return{x:e.clientX-r.left,y:e.clientY-r.top};}
+function updateCoord(e){
+  const {x,y}=localXY(e);
+  const m=screenToMap(x,y);
+  const inside = m.x>=0&&m.x<=255&&m.y>=0&&m.y<=255;
+  coordEl.style.display=inside?'block':'none';
+  if(inside){
+    coordEl.style.left=x+'px'; coordEl.style.top=y+'px';
+    coordEl.textContent=`${Math.round(m.x)}, ${Math.round(m.y)}`;
+  }
+}
+// center on a system and zoom in enough that its star disc is fully detailed
+function focusSystem(s){
+  // center on the system and zoom so its disc fills ~the screen (system view)
+  const fill=(Math.min(sw(),shh())*0.45)/TILE_R;
+  camTarget={x:s.x, y:s.y, scale:Math.max(cam.scale, fill)};
+}
 app.view.addEventListener('pointerdown',e=>{dragging=true;dragMoved=false;last={x:e.clientX,y:e.clientY};});
 window.addEventListener('pointerup',e=>{if(dragging&&!dragMoved)handleClick(e);dragging=false;});
 window.addEventListener('pointermove',e=>{
-  if(dragging && mode==='galaxy'){          // pan only in galaxy view
+  if(dragging){
     const dx=e.clientX-last.x,dy=e.clientY-last.y;
     if(Math.abs(dx)+Math.abs(dy)>3)dragMoved=true;
     last={x:e.clientX,y:e.clientY};
     cam.x-=dx/cam.scale; cam.y+=dy/cam.scale; camTarget={...cam};
-  } else if(dragging){
-    const dx=e.clientX-last.x,dy=e.clientY-last.y;
-    if(Math.abs(dx)+Math.abs(dy)>3)dragMoved=true;
-    last={x:e.clientX,y:e.clientY};
-  } else if(mode==='galaxy'){
+  } else {
     const {x,y}=localXY(e); let best=null,bd=1e9;
     for(const h of hitList){const d=(h.sx-x)**2+(h.sy-y)**2;if(d<bd){bd=d;best=h;}}
-    hoverSys=(best&&bd<100)?best.ref:null;
+    hoverSys=null; hoverPlanet=null;
+    if(best && bd<Math.max(100,best.r*best.r)){
+      if(best.kind==='sys') hoverSys=best.ref; else hoverPlanet=best.ref;
+    }
   }
+  updateCoord(e);
 });
+app.view.addEventListener('pointerleave',()=>{coordEl.style.display='none';hoverSys=hoverPlanet=null;});
 app.view.addEventListener('wheel',e=>{
   e.preventDefault();
-  if(mode!=='galaxy') return;               // no zoom in the system diagram
   const {x:mx,y:my}=localXY(e);
   const w0=screenToMap(mx,my);
-  cam.scale=Math.max(0.6,Math.min(60,cam.scale*(e.deltaY<0?1.15:1/1.15)));
+  // max zoom: a 0.5-unit disc fills ~the screen half-height (system fills screen)
+  const maxScale=(Math.min(sw(),shh())*0.5)/TILE_R;
+  cam.scale=Math.max(0.6,Math.min(maxScale,cam.scale*(e.deltaY<0?1.15:1/1.15)));
   const w1=screenToMap(mx,my);
   cam.x+=w0.x-w1.x; cam.y+=w0.y-w1.y; camTarget={...cam};
 },{passive:false});
 function handleClick(e){
   const {x,y}=localXY(e); let best=null,bd=1e9;
   for(const h of hitList){const d=(h.sx-x)**2+(h.sy-y)**2;if(d<bd){bd=d;best=h;}}
-  if(!best||bd>(best.r+4)**2) return;
-  if(best.kind==='sys'){ selectSystem(best.ref); syncList(); }
+  if(!best||bd>Math.max(144,(best.r+4)**2)) return;
+  if(best.kind==='sys'){ focusSystem(best.ref); }         // zoom in to it
   else if(best.kind==='planet'){ selPlanet=best.ref; showPlanet(best.ref); syncList(); }
 }
 
@@ -393,26 +419,23 @@ function buildList(filter=''){
     div.innerHTML=`<span class="sw" style="background:${r.sw}"></span>`+
       `<span class="co">${r.co}</span><span class="tag">${r.tag}</span>`;
     div.onclick=()=>{
-      selectSystem(it.s); selPlanet=it.p; showPlanet(it.p); syncList();
+      focusSystem(it.s); selPlanet=it.p; showPlanet(it.p); syncList();
     };
     div._it=it; listEl.appendChild(div); rows.push(div);
-    if(rows.length>600) break;   // cap DOM for huge filters
   }
 }
 function syncList(){
   for(const d of rows) d.classList.toggle('sel', d._it && d._it.p===selPlanet);
 }
 document.getElementById('q').addEventListener('input',e=>buildList(e.target.value));
-document.getElementById('back').onclick=backToGalaxy;
+document.getElementById('back').onclick=()=>{ fitGalaxy(); };   // zoom back out to galaxy
 document.getElementById('tMin').onchange=()=>selPlanet&&showPlanet(selPlanet);
 document.getElementById('tLife').onchange=()=>selPlanet&&showPlanet(selPlanet);
 
 // ------------------------------------------------------------------ boot
 document.getElementById('counts').textContent =
   `${systems.length} systems · ${planetList.length} planets · ${DATA.nebulae.length} nebulae`;
-drawScaled(); setMode('galaxy'); buildList(); fitGalaxy(); placeScaled(); drawHUD();
-// refit on resize (only when viewing the galaxy)
-addEventListener('resize',()=>{ if(mode==='galaxy') fitGalaxy(); });
+drawScaled(); buildList(); fitGalaxy(); placeScaled(); drawHUD();
 </script>
 </body>
 </html>
