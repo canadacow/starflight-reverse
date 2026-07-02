@@ -271,9 +271,9 @@ const globeFrag = `
   precision highp float;
   varying vec2 vP;
   uniform sampler2D uTex;                    // rgb = engine palette, a = height+128
-  uniform float uRot,uSurf,uLife,uSeed,uDens,uWx,uTime; // surftype, life
-                                             // density, atmo density 0..1,
-                                             // weather 0..1, seconds
+  uniform float uRot,uLife,uSeed,uDens,uWx,uTime,uHyd; // life density, atmo
+                                             // density 0..1, weather 0..1,
+                                             // seconds, has-sea
   uniform vec3 uCloud,uHaze,uSea;            // per-COMPOUND tints: cloud deck,
                                              // atmospheric haze, exotic seas
   // PERSPECTIVE ray-traced sphere, matching the engine renderers: the original
@@ -304,6 +304,11 @@ const globeFrag = `
     for(int i=0;i<5;i++){ s+=a*vnoise(p); p=ROT*p*2.03+vec3(13.7,7.1,5.3); a*=0.5; }
     return s;
   }
+  // The fragment source is compiled PER SURFACE CLASS (S_CRYSTAL, S_GAS,
+  // S_LIFE, S_LIQUID, S_FROZEN, S_MOLTEN, S_LUNAR, S_ROCK) with only the
+  // code that class needs -- the monolithic version unrolled several 27-cell
+  // voronoi loops in every program and took seconds to compile on refresh.
+  #if defined(VORO)||defined(CRATERS)
   // 3D Voronoi: x=F1 (distance to nearest feature), y=F2-F1 (cell edge metric)
   vec2 voro(vec3 p, out vec3 id){
     vec3 ip=floor(p), fp=fract(p);
@@ -316,6 +321,8 @@ const globeFrag = `
     }
     return vec2(sqrt(f1), sqrt(f2)-sqrt(f1));
   }
+  #endif
+  #ifdef CRATERS
   // one octave of fake-relief craters: q = pre-scaled+seeded sphere point,
   // (cs,sn)=cos/sin(uRot) to rotate offsets into view space, Lv = light.
   // Returns (lighting delta from bowl/rim slopes, albedo delta).
@@ -333,20 +340,29 @@ const globeFrag = `
     float bowl=(1.0-smoothstep(0.0,r*0.85,d))*has;
     return vec2(shade, flank*has*0.30-bowl*0.22);
   }
+  // three octaves of craters, standard weights: (lighting delta, albedo delta)
+  vec2 craters3(vec3 p, vec3 sd, float cs, float sn, vec3 Lv){
+    return craterL(p*5.0 +sd*1.7,cs,sn,Lv)*0.9
+          +craterL(p*11.0+sd*2.9,cs,sn,Lv)*0.6
+          +craterL(p*23.0+sd*4.1,cs,sn,Lv)*0.35;
+  }
+  #endif
   void main(){
-    // life-bearing liquid/rock worlds get the full Earth-from-orbit treatment
-    bool lifeW=(uLife>0.004)&&((uSurf>1.5&&uSurf<2.5)||uSurf>4.5);
     vec3 L=normalize(vec3(-0.42,-0.35,-0.84));
     float r2=dot(vP,vP);
+    #ifdef S_CRYSTAL
+    if(r2>1.0) discard;
+    #else
     if(r2>1.0){
-      // outside the limb: soft blue atmospheric halo on living worlds
-      if(uSurf<0.5||r2>1.55||uDens<0.05) discard;  // halo needs an atmosphere
+      // outside the limb: soft atmospheric halo (haze = atmo compound color)
+      if(r2>1.55||uDens<0.05) discard;             // halo needs an atmosphere
       float rr=sqrt(r2);
       float fall=exp(-(rr-1.0)*14.0)*0.55*clamp(uDens*1.6,0.0,1.0);
       float dl=clamp(dot(vP/rr,vec2(L.x,L.y))*1.6+0.35,0.08,1.0);
-      gl_FragColor=vec4(uHaze*fall*dl, fall*dl); // haze color = atmo compound
+      gl_FragColor=vec4(uHaze*fall*dl, fall*dl);
       return;
     }
+    #endif
     // camera at origin looking +z, sphere center (0,0,D) radius 1. Ray scaled
     // so |vP|=1 is exactly the limb (tangent ray).
     float s=1.0/sqrt(D*D-1.0);
@@ -378,7 +394,8 @@ const globeFrag = `
     vec3 south=normalize(cross(east,n));
     vec3 V=-rd;
     vec3 col;
-    if(uSurf<0.5){ // ================= CRYSTAL PLANET =========================
+    #ifdef S_CRYSTAL
+    { // ============================= CRYSTAL PLANET ==========================
       // Voronoi shards with per-cell facet normals, purple depth-attenuated
       // translucency (cheap SSS), parallaxed interior veins, glint sparkle.
       vec3 id; vec2 F=voro(pf*6.0+SEED,id);
@@ -399,7 +416,10 @@ const globeFrag = `
          +vec3(0.80,0.35,1.00)*(sss*1.6+rim*0.35)
          +vec3(0.9,0.7,1.0)*spec*(0.5+0.8*step(0.55,fh));
       col=mix(col,vec3(0.30,0.10,0.50),edge*0.6);
-    } else if(uSurf<1.5){ // ============ GAS GIANT ============================
+    }
+    #endif
+    #ifdef S_GAS
+    { // ================================ GAS GIANT ============================
       // latitude bands pulled from the planet's real palette column, domain-
       // warped by two fbm octave stacks -> jovian flow. No terrain, soft limb.
       float w1=fbm(pf*vec3(1.5,5.0,1.5)+SEED);
@@ -410,12 +430,16 @@ const globeFrag = `
       float diff=max(dot(n,L),0.0);
       float rim=pow(1.0-max(dot(n,V),0.0),2.0);
       col=band*(0.30+0.80*diff)+band*rim*0.35;
-    } else { // ======================== solid worlds ==========================
+    }
+    #endif
+    #ifdef SOLID
+    { // =============================== solid worlds ==========================
       vec3 ns=normalize(n-(hx*east+hy*south)*7.0);
       float diff=max(dot(ns,L),0.0);
       float spec=pow(max(dot(reflect(-L,ns),V),0.0),64.0);
       float det=fbm(pf*26.0+SEED);
-      if(lifeW){ // ===== LIFE-BEARING WORLD: Earth-from-orbit ================
+      #ifdef S_LIFE
+      { // ===== LIFE-BEARING WORLD: Earth-from-orbit ==========================
         float alat=abs(lat)/(PI*0.5);            // 0 equator .. 1 pole
         float ndv=max(dot(n,V),0.0);
         // polar caps with a noisy edge, biting further down over the oceans
@@ -462,7 +486,10 @@ const globeFrag = `
         // ---- composite: coast blend, then polar caps ------------------------
         vec3 srf=mix(oc,ld,landM);
         col=mix(srf,vec3(0.88,0.92,0.97)*(0.30+0.80*max(dot(n,L),0.0)),cap);
-      } else if(uSurf<2.5){ // ----- LIQUID (lifeless): exotic palette seas ----
+      }
+      #endif
+      #ifdef S_LIQUID
+      { // ----- LIQUID (lifeless): exotic compound seas, desolate land -------
         if(h<0.0){
           float d=clamp(-h*3.5,0.0,1.0);
           // water is FLAT (no terrain bump) with a static chop+swell wave
@@ -475,17 +502,36 @@ const globeFrag = `
           float g =pow(max(dot(reflect(-L,nw),V),0.0),320.0);  // sharp sun glint
           float g2=pow(max(dot(reflect(-L,nw),V),0.0),24.0);   // broad sheen
           col=wat*(0.25+0.75*max(dot(nw,L),0.0));
-          col=mix(col,vec3(0.35,0.45,0.60),fres*0.35);         // grazing sky mirror
+          col=mix(col,mix(vec3(0.35,0.45,0.60),uHaze,0.6),fres*0.35); // mirror the SKY
           col+=vec3(1.0,0.98,0.90)*g*0.9+vec3(0.5,0.6,0.7)*g2*0.20;
           float foam=(1.0-smoothstep(0.0,0.035,-h))
                     *smoothstep(0.35,0.75,fbm(pf*60.0+SEED));  // breaking coastline
           col+=vec3(0.9)*foam*0.7;
         } else {
-          vec3 alb=base*(0.75+0.5*det);
-          alb=mix(vec3(0.72,0.66,0.50)*(0.8+0.4*det),alb,smoothstep(0.0,0.04,h));
-          col=alb*(0.28+0.80*diff)+vec3(spec*0.06);
+          // DESOLATE land: liquid but lifeless -> wind-worn desert rock, no
+          // green anywhere, realistic tones (EGA palette only whispers thru)
+          float warm=0.35+0.50*fract(uSeed*7.31);         // per-planet hue lean
+          vec3 sand =mix(vec3(0.60,0.52,0.38),vec3(0.58,0.42,0.26),warm);
+          vec3 rock2=mix(vec3(0.40,0.36,0.32),vec3(0.45,0.30,0.20),warm);
+          float hl=clamp(hs*2.2,0.0,1.0);
+          float strata=0.90+0.20*vnoise(vec3(h*26.0,pf.y*4.0,uSeed*29.0));
+          vec3 alb=mix(sand,rock2,smoothstep(0.06,0.35,hl+0.15*(det-0.5)));
+          alb=mix(alb,vec3(0.26,0.22,0.19),smoothstep(0.45,0.85,hl)*0.7);
+          alb*=strata*(0.80+0.40*fbm(pf*18.0+SEED));
+          alb=mix(alb,base,0.10);                          // faint identity tint
+          float salt=(1.0-smoothstep(0.004,0.030,hs))*smoothstep(-0.002,0.004,hs);
+          alb=mix(alb,vec3(0.88,0.86,0.80),salt*0.8);      // evaporite shoreline
+          float crat=(1.0-clamp(uDens*1.2,0.0,1.0))*(1.0-0.5*uWx)*0.85;
+          vec2 crf=vec2(0.0);                              // thin air -> Mars-like
+          if(crat>0.01) crf=craters3(pf,SEED,cos(uRot),sin(uRot),L)*crat;
+          alb*=1.0+crf.y;
+          vec3 nsd=normalize(mix(ns,n,0.35));              // soften texel grain
+          col=alb*(0.24+0.85*clamp(max(dot(nsd,L),0.0)+crf.x*1.2,0.0,1.2))+vec3(spec*0.04);
         }
-      } else if(uSurf<3.5){ // ----- FROZEN: Europa/Pluto-style ice world -----
+      }
+      #endif
+      #ifdef S_FROZEN
+      { // ----- FROZEN: Europa/Pluto-style ice world --------------------------
         // Ice is BRIGHT and low-contrast: structure comes from fracture
         // systems, not noise grain. Chemistry matters: the ice is tinted by
         // the frozen HYDRO compound (uSea), old fractures are stained by
@@ -532,15 +578,24 @@ const globeFrag = `
         // fractal's per-column grain must never show through deep snowpack
         vec3 nf=normalize(n-(b1*east+b2*south)*3.5);
         vec3 nn=mix(nf,n,seaM*0.9);
+        // craters survive on dead ice (Callisto) but air erodes them and
+        // convecting young sea ice buries them
+        float crat=(1.0-clamp(uDens*1.5,0.0,1.0))*(1.0-0.45*seaM)*(1.0-0.4*uWx);
+        vec2 crf=vec2(0.0);
+        if(crat>0.01) crf=craters3(pf,SEED,cos(uRot),sin(uRot),L)*crat;
+        alb*=1.0+crf.y;
         float dif=max(dot(nn,L),0.0);
         float sheen=pow(max(dot(reflect(-L,nn),V),0.0),24.0)*(0.25+0.35*seaM);
         float glit=pow(max(vnoise(pf*260.0+SEED)-0.80,0.0)*5.0,2.0)
                   *pow(max(dot(reflect(-L,nn),V),0.0),3.0)*0.9;
         float fr=pow(1.0-max(dot(n,V),0.0),2.5);
-        col=alb*(0.16+0.95*dif);
+        col=alb*(0.16+0.95*clamp(dif+crf.x*1.2,0.0,1.2));
         col+=vec3(0.95,0.98,1.00)*(sheen+glit);
         col+=mix(vec3(0.30,0.45,0.70),uSea,0.3)*fr*0.30;
-      } else if(uSurf<4.5){ // ----- MOLTEN: Io-style lava world, fully
+      }
+      #endif
+      #ifdef S_MOLTEN
+      { // ----- MOLTEN: Io-style lava world, fully
         // procedural (no palette). Seas = incandescent blackbody lava with
         // crusted plates whose seams glow; land = near-black basalt shield
         // with fissure networks/vents fading out at altitude; hot haze rim.
@@ -574,7 +629,10 @@ const globeFrag = `
           emis=glow*hot;
         }
         emis+=vec3(0.55,0.10,0.01)*pow(1.0-max(dot(n,V),0.0),3.0)*0.5;
-      } else if(uDens<0.05){ // ----- ROCK, AIRLESS: lunar surface -----------
+      }
+      #endif
+      #ifdef S_LUNAR
+      { // ----- ROCK, AIRLESS: lunar surface ----------------------------------
         // desaturated regolith keeping a whisper of the palette identity;
         // low basins become dark smooth maria, highlands bright + cratered
         float lum=dot(base,vec3(0.35,0.50,0.15));
@@ -582,22 +640,57 @@ const globeFrag = `
         float mare=1.0-smoothstep(-0.020,0.030,hs);
         vec3 alb=mix(reg*(0.95+0.10*fbm(pf*6.0+SEED)),
                      reg*0.42*(0.92+0.16*fbm(pf*3.0+SEED*2.2)),mare*0.85);
-        float cs=cos(uRot), sn=sin(uRot);
-        vec2 c1=craterL(pf*5.0 +SEED*1.7,cs,sn,L);   // three crater octaves
-        vec2 c2=craterL(pf*11.0+SEED*2.9,cs,sn,L);
-        vec2 c3=craterL(pf*23.0+SEED*4.1,cs,sn,L);
+        vec2 cr=craters3(pf,SEED,cos(uRot),sin(uRot),L);
         float cf=mix(1.0,0.45,mare);                 // maria resurfaced -> fewer
-        float shade=(c1.x*0.9+c2.x*0.6+c3.x*0.35)*cf;
-        alb*=1.0+(c1.y*0.9+c2.y*0.6+c3.y*0.35)*cf;
+        alb*=1.0+cr.y*cf;
         // vacuum: raw harsh sun, black shadows, no sky term at all
         float dif=max(dot(ns,L),0.0);
-        col=alb*(0.03+1.05*clamp(dif+shade*1.4,0.0,1.2));
-      } else { // ----- ROCK with air (lifeless): strata + regolith ----------
-        float strata=0.88+0.24*vnoise(vec3(h*22.0,pf.y*3.0,uSeed*29.0));
-        vec3 alb=base*(0.72+0.55*det)*strata;
-        if(h<0.0) alb=base*(0.55+0.35*det);          // dry lowland basins
-        col=alb*(0.28+0.80*diff)+vec3(spec*0.05);
+        col=alb*(0.03+1.05*clamp(dif+cr.x*1.4*cf,0.0,1.2));
       }
+      #endif
+      #ifdef S_ROCK
+      { // ----- ROCK with air (lifeless): strata + regolith -------------------
+        if(hs<0.0&&uHyd>0.5){
+          // the basins hold whatever the game's HYDRO compound says --
+          // render it as real liquid: flat, wave glint, sky-mirror grazing
+          float d=clamp(-hs*3.5,0.0,1.0);
+          float wx=(vnoise(pf*70.0+SEED)-0.5)+(vnoise(pf*24.0+SEED*2.0)-0.5)*0.7;
+          float wy=(vnoise(pf*70.0+SEED*1.7)-0.5)+(vnoise(pf*24.0+SEED*2.3)-0.5)*0.7;
+          vec3 nw=normalize(n+(east*wx+south*wy)*0.04);
+          col=mix(uSea*1.10,uSea*0.25,d)*(0.25+0.75*max(dot(nw,L),0.0));
+          col=mix(col,mix(vec3(0.35,0.45,0.60),uHaze,0.6),
+                  pow(1.0-max(dot(nw,V),0.0),5.0)*0.40);
+          col+=vec3(1.0,0.99,0.95)*pow(max(dot(reflect(-L,nw),V),0.0),320.0)*0.9;
+        } else {
+          // barren land, REALISTIC: banded desert rock, dark highlands, dune
+          // basins when dry, sandy beaches where a sea laps at the shore.
+          // The EGA palette survives only as a faint identity tint.
+          float warm=0.35+0.50*fract(uSeed*7.31);        // per-planet hue lean
+          vec3 sand =mix(vec3(0.60,0.52,0.38),vec3(0.58,0.42,0.26),warm);
+          vec3 rock2=mix(vec3(0.40,0.36,0.32),vec3(0.45,0.30,0.20),warm);
+          float hl=clamp(hs*2.2,0.0,1.0);
+          float strata=0.90+0.20*vnoise(vec3(h*26.0,pf.y*4.0,uSeed*29.0));
+          vec3 alb=mix(sand,rock2,smoothstep(0.06,0.35,hl+0.15*(det-0.5)));
+          alb=mix(alb,vec3(0.26,0.22,0.19),smoothstep(0.45,0.85,hl)*0.7);
+          alb*=strata*(0.80+0.40*fbm(pf*18.0+SEED));
+          alb=mix(alb,base,0.08);
+          if(uHyd>0.5){                                  // sandy beach ring
+            float beach=(1.0-smoothstep(0.005,0.045,hs))*smoothstep(-0.005,0.005,hs);
+            alb=mix(alb,vec3(0.72,0.64,0.48)*(0.9+0.2*det),beach*0.85);
+          } else {                                       // dry dune-filled basins
+            float dune=1.0-smoothstep(-0.02,0.02,hs);
+            alb=mix(alb,sand*1.05,dune*0.5);
+          }
+          float crat=(1.0-clamp(uDens*0.9,0.0,1.0))*(1.0-0.5*uWx);
+          vec2 crf=vec2(0.0);                        // Mars keeps its craters
+          if(crat>0.01) crf=craters3(pf,SEED,cos(uRot),sin(uRot),L)*crat;
+          alb*=1.0+crf.y;
+          vec3 nsd=normalize(mix(ns,n,0.35));            // soften texel grain
+          col=alb*(0.24+0.85*clamp(max(dot(nsd,L),0.0)+crf.x*1.2,0.0,1.2))+vec3(spec*0.04);
+        }
+      }
+      #endif
+      #ifndef AIRLESS
       // ===== shared atmosphere: ANY solid world with air gets clouds =====
       // coverage from atmo DENSITY + storm ACTIVITY (the weather quotient);
       // only density 0 ("none") is cloudless. Storms twist the deck.
@@ -623,12 +716,15 @@ const globeFrag = `
         // limb scattering tinted by the actual atmospheric compound
         col=mix(col,uHaze,pow(1.0-max(dot(n,V),0.0),2.6)*0.45*clamp(uDens*1.6,0.0,1.0));
       }
+      #endif
     }
+    #endif
+    #ifndef S_CRYSTAL
     // ===== night side: the sun actually sets (crystal keeps its magic) =====
-    if(uSurf>0.5){
-      col*=mix(0.07,1.0,smoothstep(-0.06,0.28,dot(n,L)));
-    }
+    col*=mix(0.07,1.0,smoothstep(-0.06,0.28,dot(n,L)));
+    #endif
     col+=emis;                                       // lava glows in the dark
+    #if defined(SOLID)&&!defined(AIRLESS)
     // ===== lightning: storm cells flash inside thick cloud, frequency from
     // the weather quotient -- and now it lights up the night =====
     float storm=smoothstep(0.20,1.0,uWx);
@@ -642,6 +738,7 @@ const globeFrag = `
       float blob=exp(-dot(pf-cc,pf-cc)*260.0);
       col+=vec3(0.80,0.85,1.0)*act*env*blob*smoothstep(0.45,0.85,cloudsG)*storm*2.4;
     }
+    #endif
     gl_FragColor=vec4(col,1.0);
   }`;
 // per-COMPOUND appearance: [cloud deck rgb, atmospheric haze rgb] keyed by the
@@ -680,7 +777,7 @@ const SEA_TINT={
   5:[0.05,0.25,0.55],  // water
   6:[0.55,0.60,0.70],  // ammonia
   7:[0.55,0.70,0.25],  // chlorine (yellow-green)
-  8:[0.60,0.65,0.70],  // methanol, ethanol
+  8:[0.40,0.42,0.44],  // methanol, ethanol (colorless -> dark sky-mirror grey)
   9:[0.70,0.45,0.10],  // molten sulfur
  10:[0.45,0.42,0.40],  // silicon (molten rock)
  11:[0.70,0.72,0.75],  // liquid sodium (metallic)
@@ -694,13 +791,42 @@ let globeRot=0;                                  // shared spin angle (radians)
 let globeTime=0;                                 // seconds, drives lightning
 let lastGlobes=[];                               // globes placed last frame (hit test)
 const globePool=[];                              // reusable meshes
+// Shader programs are compiled PER SURFACE CLASS, lazily, and cached --
+// the old monolithic shader unrolled several 27-cell voronoi loops into
+// every program and took seconds to compile on refresh (ANGLE/D3D).
+const VARIANT_DEFS={
+  CRYSTAL:'#define S_CRYSTAL\n#define VORO\n',
+  GAS:    '#define S_GAS\n',
+  LIFE:   '#define S_LIFE\n#define SOLID\n',
+  LIQUID: '#define S_LIQUID\n#define SOLID\n#define CRATERS\n',
+  FROZEN: '#define S_FROZEN\n#define SOLID\n#define CRATERS\n#define VORO\n',
+  MOLTEN: '#define S_MOLTEN\n#define SOLID\n#define VORO\n',
+  LUNAR:  '#define S_LUNAR\n#define SOLID\n#define CRATERS\n#define AIRLESS\n',
+  ROCK:   '#define S_ROCK\n#define SOLID\n#define CRATERS\n',
+};
+function shaderKeyFor(a){
+  if(!a) return 'ROCK';
+  if(a.surftype===0) return 'CRYSTAL';
+  if(a.surftype===1) return 'GAS';
+  if(a.life>0&&(a.surftype===2||a.surftype===5)) return 'LIFE';
+  if(a.surftype===2) return 'LIQUID';
+  if(a.surftype===3) return 'FROZEN';
+  if(a.surftype===4) return 'MOLTEN';
+  return a.density>0?'ROCK':'LUNAR';
+}
+const globeProgs={};
+function globeShaderFor(key){
+  let p=globeProgs[key];
+  if(!p){ p=PIXI.Program.from(globeVert, VARIANT_DEFS[key]+globeFrag); globeProgs[key]=p; }
+  return new PIXI.Shader(p,
+    {uCenter:[0,0], uRadius:10, uRes:[1,1], uRot:0, uTex:PIXI.Texture.WHITE,
+     uLife:0, uSeed:0, uDens:0, uWx:0, uTime:0, uHyd:0,
+     uCloud:ATM_DEF[0], uHaze:ATM_DEF[1], uSea:SEA_DEF});
+}
 function getGlobeMesh(i){
   while(globePool.length<=i){
-    const sh=PIXI.Shader.from(globeVert, globeFrag,
-      {uCenter:[0,0], uRadius:10, uRes:[1,1], uRot:0, uTex:PIXI.Texture.WHITE,
-       uSurf:5, uLife:0, uSeed:0, uDens:0, uWx:0, uTime:0,
-       uCloud:ATM_DEF[0], uHaze:ATM_DEF[1], uSea:SEA_DEF});
-    const m=new PIXI.Mesh(globeGeom, sh);
+    const m=new PIXI.Mesh(globeGeom, globeShaderFor('ROCK'));
+    m._skey='ROCK';
     globeLayer.addChild(m); globePool.push(m);
   }
   return globePool[i];
@@ -944,13 +1070,14 @@ function syncGlobes(list){
   for(let i=0;i<list.length;i++){
     const g=list[i], m=getGlobeMesh(i);
     m.visible=true;
+    const a=g.pl&&g.pl.a;                    // procedural material selectors
+    const key=shaderKeyFor(a);               // per-class compiled variant
+    if(m._skey!==key){ m.shader=globeShaderFor(key); m._skey=key; }
     m.shader.uniforms.uCenter[0]=g.px; m.shader.uniforms.uCenter[1]=g.py;
     m.shader.uniforms.uRadius=g.r;
     m.shader.uniforms.uRes[0]=sw(); m.shader.uniforms.uRes[1]=shh();
     m.shader.uniforms.uRot=globeRot;
     m.shader.uniforms.uTex=globeTex.get(g.seed);
-    const a=g.pl&&g.pl.a;                    // procedural material selectors
-    m.shader.uniforms.uSurf=a?a.surftype:5;
     m.shader.uniforms.uLife=a?a.life/255:0;          // life density -> vegetation
     m.shader.uniforms.uDens=a?Math.min(a.density,5)/5:0;   // atmo density -> clouds
     m.shader.uniforms.uWx=a?Math.min(Math.max(a.activity,0),4)/4:0; // weather -> storms
@@ -960,6 +1087,7 @@ function syncGlobes(list){
     m.shader.uniforms.uCloud=at[0];
     m.shader.uniforms.uHaze=at[1];
     m.shader.uniforms.uSea=(a&&SEA_TINT[a.hydro])||SEA_DEF;
+    m.shader.uniforms.uHyd=(a&&a.hydro>0)?1:0; // does it have seas at all
   }
   for(let i=list.length;i<globePool.length;i++) globePool[i].visible=false;
 }

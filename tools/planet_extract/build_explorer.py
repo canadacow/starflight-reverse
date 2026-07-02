@@ -30,7 +30,7 @@ ENAME = {1:"aluminum",2:"antimony",3:"chromium",4:"cobalt",5:"copper",6:"enduriu
       7:"gold",8:"iron",9:"lead",10:"magnesium",11:"mercury",12:"molybdenum",
       13:"nickel",14:"platinum",15:"plutonium",16:"promethium",17:"rodinium",
       18:"silver",19:"tin",20:"titanium",21:"tungsten",22:"zinc"}
-SURF = {1:"gas giant",2:"liquid/water",3:"frozen",4:"molten",5:"rock"}
+SURF = {0:"crystal",1:"gas giant",2:"liquid",3:"frozen",4:"molten",5:"rock"}
 TEMP = {0:"subfreezing",1:"arctic",2:"temperate",3:"tropical",4:"searing",5:"furnace"}
 # COMPOUNDS file (idx 0x82): ATMO/HYDRO values index this table directly
 # (src/extract/data.h compounds[]; SCIENCE.c WF0DE displays record ATMO/HYDRO).
