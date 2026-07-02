@@ -446,9 +446,49 @@ const globeFrag = `
       // outside the limb: soft atmospheric halo (haze = atmo compound color)
       if(r2>1.55||uDens<0.05) discard;             // halo needs an atmosphere
       float rr=sqrt(r2);
-      float fall=exp(-(rr-RMAX)*14.0)*0.55*clamp(uDens*1.6,0.0,1.0);
+      // halo scale height follows atmo DENSITY: thin air hugs the limb,
+      // dense air reaches well past it
+      float fall=exp(-(rr-RMAX)*mix(26.0,9.0,clamp(uDens,0.0,1.0)))
+                *0.55*clamp(uDens*1.6,0.0,1.0);
       float dl=clamp(dot(vP/rr,vec2(L.x,L.y))*1.6+0.35,0.08,1.0);
-      gl_FragColor=vec4(uHaze*fall*dl, fall*dl);
+      vec3 acc=uHaze*fall*dl; float aacc=fall*dl;
+      #if defined(SOLID)&&!defined(AIRLESS)
+      // the cloud deck (shell at RC) is taller than the surface: it wraps
+      // past the hard limb, softening the edge under the halo
+      {
+        float sH=1.0/sqrt(D*D-1.0);
+        vec3 rdH=normalize(vec3(vP*sH,1.0));
+        float bH=rdH.z*D;
+        float RC=1.008+0.016*clamp(uDens,0.0,1.0);   // deck height ~ density
+        float dC=bH*bH-(D*D-RC*RC);
+        if(dC>0.0&&uDens>0.02){
+          float tC=bH-sqrt(dC);
+          vec3 nC=normalize(vec3(tC*rdH.x,tC*rdH.y,tC*rdH.z-D));
+          float latC=asin(clamp(-nC.y,-1.0,1.0));
+          float lonC=atan(nC.x,-nC.z)+uRot+uRot*0.06+uTime*0.0015;
+          float clC=cos(latC);
+          vec3 pfC=vec3(clC*sin(lonC),-sin(latC),-clC*cos(lonC));
+          vec3 SEEDh=vec3(uSeed*37.0,uSeed*17.0,uSeed*23.0);
+          float cov=clamp(0.42+0.45*uDens+0.30*uWx+0.08*uLife,0.0,1.0);
+          float cthr=0.82-0.42*cov;
+          vec3 cw=vec3(fbm(pfC*2.2+SEEDh*9.1),fbm(pfC*2.2+SEEDh*9.7),
+                       fbm(pfC*2.2+SEEDh*10.3))-0.5;
+          vec3 cwarp=cw*(0.6+2.6*uWx);
+          float cf9=fbm(pfC*3.6+cwarp+SEEDh*7.0)*0.72+fbm(pfC*11.0+cwarp*1.6+SEEDh*8.3)*0.42;
+          float cl9=smoothstep(cthr,cthr+0.24,cf9);
+          float cA=cl9*0.92;
+          // same sun + NIGHT falloff as the surface, plus slant-path self-
+          // shadowing and raw-field structure (matches the on-disc deck)
+          vec3 cCol=uCloud*(0.28+0.85*max(dot(nC,L),0.0))
+                   *(0.07+0.93*smoothstep(-0.06,0.28,dot(nC,L)))
+                   *(0.50+0.50*clamp(abs(dot(nC,rdH))*3.0,0.0,1.0))
+                   *(0.80+0.40*(cf9-0.5));
+          acc=cCol*cA+acc*(1.0-cA);
+          aacc=cA+aacc*(1.0-cA);
+        }
+      }
+      #endif
+      gl_FragColor=vec4(acc,aacc);
       return;
     }
     #endif
@@ -929,24 +969,51 @@ const globeFrag = `
       if(uDens>0.02){
         float cov=clamp(0.42+0.45*uDens+0.30*uWx+0.08*uLife,0.0,1.0);
         float cthr=0.82-0.42*cov;
-        vec3 cw=vec3(fbm(pf*2.2+SEED*9.1),fbm(pf*2.2+SEED*9.7),fbm(pf*2.2+SEED*10.3))-0.5;
+        float drift=uRot*0.06+uTime*0.0015;          // deck super-rotation
+        #ifndef MESHMODE
+        // ---- the cloud deck is its OWN sphere (RC=1.018): the same ray is
+        // intersected with the shell, so the deck has true parallax against
+        // the ground, drifts independently, and wraps past the limb
+        float RC=1.008+0.016*clamp(uDens,0.0,1.0);   // deck height ~ density
+        float tC=b-sqrt(max(b*b-(D*D-RC*RC),0.0));
+        vec3 nC=normalize(vec3(tC*rd.x,tC*rd.y,tC*rd.z-D));
+        float latC=asin(clamp(-nC.y,-1.0,1.0));
+        float lonC=atan(nC.x,-nC.z)+uRot+drift;
+        float clC=cos(latC);
+        vec3 pfC=vec3(clC*sin(lonC),-sin(latC),-clC*cos(lonC));
+        #else
+        vec3 nC=n;                                   // mesh moonlets: in-place
+        float lonC=lon+drift;
+        vec3 pfC=vec3(cl*sin(lonC),-sin(lat),-cl*cos(lonC));
+        #endif
+        vec3 cw=vec3(fbm(pfC*2.2+SEED*9.1),fbm(pfC*2.2+SEED*9.7),fbm(pfC*2.2+SEED*10.3))-0.5;
         vec3 cwarp=cw*(0.6+2.6*uWx);
+        float cfD=fbm(pfC*3.6+cwarp+SEED*7.0)*0.72+fbm(pfC*11.0+cwarp*1.6+SEED*8.3)*0.42;
+        float clouds=smoothstep(cthr,cthr+0.24,cfD);
+        // shadows stay ON THE GROUND: the deck sampled where the sun's ray
+        // through it lands (surface point nudged sunward, same drifted frame)
         vec3 Lt=normalize(L-n*dot(n,L));
-        vec3 nsh=normalize(n+Lt*0.045);              // shadow lookup toward sun
+        vec3 nsh=normalize(n+Lt*0.045);
         float lat2=asin(clamp(-nsh.y,-1.0,1.0));
-        float lon2=atan(nsh.x,-nsh.z)+uRot;
+        float lon2=atan(nsh.x,-nsh.z)+uRot+drift;
         float cl2=cos(lat2);
         vec3 pfs=vec3(cl2*sin(lon2),-sin(lat2),-cl2*cos(lon2));
-        float clouds=smoothstep(cthr,cthr+0.24,
-          fbm(pf *3.6+cwarp+SEED*7.0)*0.72+fbm(pf *11.0+cwarp*1.6+SEED*8.3)*0.42);
         float csh   =smoothstep(cthr,cthr+0.24,
           fbm(pfs*3.6+cwarp+SEED*7.0)*0.72+fbm(pfs*11.0+cwarp*1.6+SEED*8.3)*0.42);
         col*=1.0-0.45*csh*(1.0-clouds);              // cloud shadows on the deck
-        col=mix(col,uCloud*(0.28+0.85*max(dot(n,L),0.0)),clouds*0.92);
+        // slant-path self-shadowing (tangent views are through MORE cloud,
+        // darker not brighter) + raw-field structure so the saturated limb
+        // band keeps texture instead of going featureless
+        vec3 cloudCol=uCloud*(0.28+0.85*max(dot(nC,L),0.0))
+                     *(0.50+0.50*clamp(abs(dot(nC,rd))*3.0,0.0,1.0))
+                     *(0.80+0.40*(cfD-0.5));
+        col=mix(col,cloudCol,clouds*0.92);
         emis*=1.0-clouds*0.85;                       // thick cloud veils lava glow
         cloudsG=clouds;
-        // limb scattering tinted by the actual atmospheric compound
-        col=mix(col,uHaze,pow(1.0-max(dot(n,V),0.0),2.6)*0.45*clamp(uDens*1.6,0.0,1.0));
+        // limb scattering tinted by the actual atmospheric compound; a dense
+        // atmosphere's tint reaches further into the disc (lower exponent)
+        col=mix(col,uHaze,pow(1.0-max(dot(n,V),0.0),mix(3.4,1.9,clamp(uDens,0.0,1.0)))
+                *0.45*clamp(uDens*1.6,0.0,1.0));
         // ===== photochemical smog (Titan): tholin haze from methane/HCN etc.
         // organic gunk dims surface contrast, washes it toward haze color, and
         // piles up thick at the limb -- a UV-lit organic sky over the whole disc
@@ -1535,10 +1602,15 @@ function drawHUD(){
           hud.lineStyle(sel?2:0, sel?0x66d9ff:0, t);
           hud.beginFill(col,t); hud.drawCircle(px,py, sel?pr+2:(hovp?pr+1:pr)); hud.endFill();
           hud.lineStyle(0);
-        } else if(sel){                        // selection ring around the globe
-          hud.lineStyle(2,0x66d9ff,0.9);       // (clear the potato's lobes too)
-          hud.drawCircle(px,py,pr*(1+reliefFor(pl&&pl.a))+3);
-          hud.lineStyle(0);
+        } else if(sel){
+          // selection ring: only while the globe is small enough to lose --
+          // it fades out entirely as the planet grows to fill the view
+          const fade=1-Math.min(1,Math.max(0,(pr-60)/60));
+          if(fade>0.01){
+            hud.lineStyle(1.5,0x66d9ff,0.7*fade);
+            hud.drawCircle(px,py,pr*(1+reliefFor(pl&&pl.a))+4);
+            hud.lineStyle(0);
+          }
         }
         if(t>0.7 && R>36 && pr<80){
           const lb=new PIXI.Text('P'+(occ.indexOf(slot)+1),
@@ -1846,7 +1918,9 @@ function syncGlobes(list){
     m.shader.uniforms.uTime=globeTime;
     m.shader.uniforms.uGrid=showGrid?1:0;
     m.shader.uniforms.uEGA=egaView?1:0;
-    m.shader.uniforms.uRelief=reliefFor(a);
+    // relief only on mesh globes: on the quad path a partial shell would
+    // carve a discarded (black) ring between terrain limb and atmosphere
+    m.shader.uniforms.uRelief=meshMode?reliefFor(a):0;
     const at=(a&&ATM_TINT[a.atmo])||ATM_DEF;   // compound-driven sky & sea
     m.shader.uniforms.uCloud=at[0];
     m.shader.uniforms.uHaze=at[1];
