@@ -512,6 +512,7 @@ const globeFrag = `
     vec3 SEED=vec3(uSeed*37.0,uSeed*17.0,uSeed*23.0);
     vec3 emis=vec3(0.0);                           // survives the night side
     float cloudsG=0.0;                             // cloud cover (for lightning)
+    vec3 cloudP=vec3(0.0);                         // drifted deck frame, ditto
     vec4 tx=texture2D(uTex,uv);
     float h=tx.a*2.0-1.0;                          // signed height, -1..1
     vec3 base=tx.rgb;                              // authentic contour palette
@@ -1010,7 +1011,7 @@ const globeFrag = `
                      *(0.80+0.40*(cfD-0.5));
         col=mix(col,cloudCol,clouds*0.92);
         emis*=1.0-clouds*0.85;                       // thick cloud veils lava glow
-        cloudsG=clouds;
+        cloudsG=clouds; cloudP=pfC;
         // limb scattering tinted by the actual atmospheric compound; a dense
         // atmosphere's tint reaches further into the disc (lower exponent)
         col=mix(col,uHaze,pow(1.0-max(dot(n,V),0.0),mix(3.4,1.9,clamp(uDens,0.0,1.0)))
@@ -1045,16 +1046,24 @@ const globeFrag = `
     #if defined(SOLID)&&!defined(AIRLESS)
     // ===== lightning: storm cells flash inside thick cloud, frequency from
     // the weather quotient -- and now it lights up the night =====
-    float storm=smoothstep(0.20,1.0,uWx);
-    if(storm>0.001&&cloudsG>0.0){
-      vec3 cid=floor(pf*7.0+SEED);                   // storm cell
-      float lt2=uTime*(0.7+1.6*storm)+hash1(cid+11.1)*9.0;
+    float storm=smoothstep(0.15,0.90,uWx);           // moderate reads, violent rages
+    if(storm>0.001&&cloudsG>0.05){
+      vec3 q=cloudP*6.0+SEED;                        // storm cells live in the
+      vec3 cid=floor(q), fq=q-cid;                   // drifted cloud deck
+      float lt2=uTime*(0.8+1.7*storm)+hash1(cid+11.1)*9.0;
       float slot=floor(lt2), ff=fract(lt2);
-      float act=step(1.0-0.30*storm, hash1(cid+vec3(slot*0.618,slot*0.414,slot*0.798)));
-      float env=max(exp(-9.0*ff)*(0.55+0.45*sin(55.0*ff)),0.0); // crackly decay
-      vec3 cc=(cid+vec3(hash1(cid+1.3),hash1(cid+2.9),hash1(cid+5.5)))/7.0;
-      float blob=exp(-dot(pf-cc,pf-cc)*260.0);
-      col+=vec3(0.80,0.85,1.0)*act*env*blob*smoothstep(0.45,0.85,cloudsG)*storm*2.4;
+      float act=step(1.0-0.18*storm, hash1(cid+vec3(slot*0.618,slot*0.414,slot*0.798)));
+      float env=max(exp(-6.0*ff),0.55*exp(-14.0*abs(ff-0.22)))   // strike + restrike
+               *(0.65+0.35*sin(47.0*ff));
+      // strike point kept AWAY from cell walls; glow dies before reaching them
+      vec3 cc=vec3(0.30)+0.40*vec3(hash1(cid+1.3),hash1(cid+2.9),hash1(cid+5.5));
+      float d2=dot(fq-cc,fq-cc);
+      float wall=min(min(fq.x,1.0-fq.x),min(min(fq.y,1.0-fq.y),min(fq.z,1.0-fq.z)));
+      float blob=(exp(-d2*60.0)+0.30*exp(-d2*16.0))  // hot core + local glow
+                *smoothstep(0.02,0.25,wall);
+      float night=0.45+0.55*(1.0-max(dot(n,L),0.0)); // pops hardest after dark
+      col+=vec3(0.82,0.86,1.0)*act*max(env,0.0)*blob
+          *smoothstep(0.15,0.55,cloudsG)*storm*night*2.6;
     }
     #endif
     // ===== DEBUG: contour-cell gridlines ('g' key). Red = single cells of
