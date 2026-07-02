@@ -437,15 +437,21 @@ const globeVert = `
   varying vec2 vP;
   uniform vec2 uCenter; uniform float uRadius; uniform vec2 uRes;
   void main(){
-    vP=aPos;
-    vec2 scr=uCenter+aPos*uRadius;
+    // quad is 25% larger than the sphere (|vP|=1 at the limb) so the frag
+    // shader has room to draw the atmospheric halo outside the planet
+    vP=aPos*1.25;
+    vec2 scr=uCenter+aPos*(uRadius*1.25);
     gl_Position=vec4(scr.x/uRes.x*2.0-1.0, 1.0-scr.y/uRes.y*2.0, 0.0, 1.0);
   }`;
 const globeFrag = `
   precision highp float;
   varying vec2 vP;
   uniform sampler2D uTex;                    // rgb = engine palette, a = height+128
-  uniform float uRot,uSurf,uLife,uSeed;
+  uniform float uRot,uSurf,uLife,uSeed,uDens,uWx,uTime; // surftype, life
+                                             // density, atmo density 0..1,
+                                             // weather 0..1, seconds
+  uniform vec3 uCloud,uHaze,uSea;            // per-COMPOUND tints: cloud deck,
+                                             // atmospheric haze, exotic seas
   // PERSPECTIVE ray-traced sphere, matching the engine renderers: the original
   // FORTH (ORBIT-OV) runs a real 3D pipeline and the remake's planet shader
   // puts the camera ~4.17 radii out (dist 1.0, radius 0.24). At that distance
@@ -487,8 +493,19 @@ const globeFrag = `
     return vec2(sqrt(f1), sqrt(f2)-sqrt(f1));
   }
   void main(){
+    // life-bearing liquid/rock worlds get the full Earth-from-orbit treatment
+    bool lifeW=(uLife>0.004)&&((uSurf>1.5&&uSurf<2.5)||uSurf>4.5);
+    vec3 L=normalize(vec3(-0.42,-0.35,-0.84));
     float r2=dot(vP,vP);
-    if(r2>1.0) discard;
+    if(r2>1.0){
+      // outside the limb: soft blue atmospheric halo on living worlds
+      if(uSurf<0.5||r2>1.55||uDens<0.05) discard;  // halo needs an atmosphere
+      float rr=sqrt(r2);
+      float fall=exp(-(rr-1.0)*14.0)*0.55*clamp(uDens*1.6,0.0,1.0);
+      float dl=clamp(dot(vP/rr,vec2(L.x,L.y))*1.6+0.35,0.08,1.0);
+      gl_FragColor=vec4(uHaze*fall*dl, fall*dl); // haze color = atmo compound
+      return;
+    }
     // camera at origin looking +z, sphere center (0,0,D) radius 1. Ray scaled
     // so |vP|=1 is exactly the limb (tangent ray).
     float s=1.0/sqrt(D*D-1.0);
@@ -505,15 +522,19 @@ const globeFrag = `
     float cl=cos(lat);
     vec3 pf=vec3(cl*sin(lon), -sin(lat), -cl*cos(lon));
     vec3 SEED=vec3(uSeed*37.0,uSeed*17.0,uSeed*23.0);
+    vec3 emis=vec3(0.0);                           // survives the night side
+    float cloudsG=0.0;                             // cloud cover (for lightning)
     vec4 tx=texture2D(uTex,uv);
     float h=tx.a*2.0-1.0;                          // signed height, -1..1
     vec3 base=tx.rgb;                              // authentic contour palette
-    // relief: bump the shading normal with the real heightmap gradient
-    float hx=texture2D(uTex,uv+vec2(0.004,0.0)).a - texture2D(uTex,uv-vec2(0.004,0.0)).a;
-    float hy=texture2D(uTex,uv+vec2(0.0,0.008)).a - texture2D(uTex,uv-vec2(0.0,0.008)).a;
+    // relief: bump the shading normal with the real heightmap gradient; the
+    // same 4 taps give a smoothed height (hs) for clean, unspeckled coasts
+    float a1=texture2D(uTex,uv+vec2(0.004,0.0)).a, a2=texture2D(uTex,uv-vec2(0.004,0.0)).a;
+    float a3=texture2D(uTex,uv+vec2(0.0,0.008)).a, a4=texture2D(uTex,uv-vec2(0.0,0.008)).a;
+    float hx=a1-a2, hy=a3-a4;
+    float hs=(tx.a+a1+a2+a3+a4)*0.4-1.0;           // smoothed signed height
     vec3 east=normalize(cross(n,vec3(0.0,1.0,0.0))+vec3(1e-4,0.0,0.0));
     vec3 south=normalize(cross(east,n));
-    vec3 L=normalize(vec3(-0.42,-0.35,-0.84));
     vec3 V=-rd;
     vec3 col;
     if(uSurf<0.5){ // ================= CRYSTAL PLANET =========================
@@ -553,39 +574,81 @@ const globeFrag = `
       float diff=max(dot(ns,L),0.0);
       float spec=pow(max(dot(reflect(-L,ns),V),0.0),64.0);
       float det=fbm(pf*26.0+SEED);
-      if(uSurf<2.5){ // ----- LIQUID: flat wavy ocean, glint, foam, biomes ----
+      if(lifeW){ // ===== LIFE-BEARING WORLD: Earth-from-orbit ================
+        float alat=abs(lat)/(PI*0.5);            // 0 equator .. 1 pole
+        float ndv=max(dot(n,V),0.0);
+        // polar caps with a noisy edge, biting further down over the oceans
+        float cap=smoothstep(0.72,0.83,alat+0.06*fbm(pf*6.0+SEED*5.1)-0.05*max(h,0.0));
+        // soft land/sea mask on the SMOOTHED height -> antialiased shorelines
+        // instead of per-texel speckle where the fractal dithers around 0
+        float landM=smoothstep(-0.010,0.016,hs);
+        // ---- ocean: flat, tight glint, shelf turquoise, surf line ----------
+        float d=clamp(-hs*3.2,0.0,1.0);
+        float wx=(vnoise(pf*70.0+SEED)-0.5)+(vnoise(pf*24.0+SEED*2.0)-0.5)*0.7;
+        float wy=(vnoise(pf*70.0+SEED*1.7)-0.5)+(vnoise(pf*24.0+SEED*2.3)-0.5)*0.7;
+        vec3 nw=normalize(n+(east*wx+south*wy)*0.035);
+        vec3 wat=mix(vec3(0.016,0.150,0.280),vec3(0.008,0.055,0.160),d);
+        float shelf=1.0-smoothstep(0.010,0.085,-hs);
+        wat=mix(wat,vec3(0.050,0.380,0.420),shelf*0.80);     // continental shelf
+        float fres=pow(1.0-max(dot(nw,V),0.0),5.0);
+        vec3 oc=wat*(0.22+0.80*max(dot(nw,L),0.0));
+        oc=mix(oc,vec3(0.30,0.44,0.72),fres*0.35);
+        float g =pow(max(dot(reflect(-L,nw),V),0.0),380.0);  // tight sun glint
+        float g2=pow(max(dot(reflect(-L,nw),V),0.0),48.0);
+        oc+=vec3(1.0,0.99,0.94)*g*1.1+vec3(0.55,0.62,0.72)*g2*0.16;
+        float foam=(1.0-smoothstep(0.004,0.030,-hs))
+                  *(0.55+0.45*fbm(pf*55.0+SEED));            // breaking surf line
+        oc+=vec3(0.90)*foam*0.35*(1.0-landM);
+        // ---- land: latitude climate, treeline, snowline, beaches -----------
+        float t1=(alat-0.06)/0.16, t2=(alat-0.34)/0.11;
+        float moist=0.55*fbm(pf*3.0+SEED*1.9)+0.45*fbm(pf*7.5+SEED*3.1);
+        moist+=0.28*exp(-t1*t1);                 // wet tropics
+        moist-=0.30*exp(-t2*t2);                 // subtropical desert belt
+        moist+=(uLife-0.5)*0.22;                 // game life density
+        moist-=h*0.35;                           // drier with altitude
+        float veg=smoothstep(0.34,0.58,moist);
+        vec3 desert=vec3(0.520,0.400,0.235)*(0.85+0.30*det);
+        vec3 plains=vec3(0.240,0.290,0.110);
+        vec3 forest=vec3(0.043,0.130,0.038);
+        vec3 alb=mix(desert,mix(plains,forest,smoothstep(0.42,0.78,moist)),veg);
+        alb*=0.82+0.36*fbm(pf*33.0+SEED);
+        float treeln=0.48-0.34*alat;
+        alb=mix(alb,vec3(0.34,0.29,0.25)*(0.8+0.4*det),smoothstep(treeln,treeln+0.10,h));
+        float snowln=0.52-0.42*alat;
+        alb=mix(alb,vec3(0.91,0.94,0.98),smoothstep(snowln,snowln+0.06,h));
+        alb=mix(vec3(0.62,0.56,0.42)*(0.9+0.2*det),alb,smoothstep(0.008,0.045,hs)); // beach
+        vec3 ld=alb*(0.24+0.85*diff)+vec3(spec*0.04);
+        // ---- composite: coast blend, then polar caps ------------------------
+        vec3 srf=mix(oc,ld,landM);
+        col=mix(srf,vec3(0.88,0.92,0.97)*(0.30+0.80*max(dot(n,L),0.0)),cap);
+      } else if(uSurf<2.5){ // ----- LIQUID (lifeless): exotic palette seas ----
         if(h<0.0){
           float d=clamp(-h*3.5,0.0,1.0);
           // water is FLAT (no terrain bump) with a static chop+swell wave
           // normal field for the glint to break up on
-          float wx=(vnoise(pf*140.0+SEED)-0.5)+(vnoise(pf*46.0+SEED*2.0)-0.5)*0.6;
-          float wy=(vnoise(pf*140.0+SEED*1.7)-0.5)+(vnoise(pf*46.0+SEED*2.3)-0.5)*0.6;
-          vec3 nw=normalize(n+(east*wx+south*wy)*0.10);
-          vec3 wat=mix(base*1.05+vec3(0.02,0.05,0.05), base*0.22, d); // shallow->deep
+          float wx=(vnoise(pf*70.0+SEED)-0.5)+(vnoise(pf*24.0+SEED*2.0)-0.5)*0.7;
+          float wy=(vnoise(pf*70.0+SEED*1.7)-0.5)+(vnoise(pf*24.0+SEED*2.3)-0.5)*0.7;
+          vec3 nw=normalize(n+(east*wx+south*wy)*0.04);
+          vec3 wat=mix(uSea*1.10+vec3(0.02,0.04,0.04), uSea*0.22, d); // hydro compound
           float fres=pow(1.0-max(dot(nw,V),0.0),5.0);
-          float g =pow(max(dot(reflect(-L,nw),V),0.0),140.0);  // sharp sun glint
-          float g2=pow(max(dot(reflect(-L,nw),V),0.0),18.0);   // broad sheen
+          float g =pow(max(dot(reflect(-L,nw),V),0.0),320.0);  // sharp sun glint
+          float g2=pow(max(dot(reflect(-L,nw),V),0.0),24.0);   // broad sheen
           col=wat*(0.25+0.75*max(dot(nw,L),0.0));
           col=mix(col,vec3(0.35,0.45,0.60),fres*0.35);         // grazing sky mirror
-          col+=vec3(1.0,0.98,0.90)*g*1.2+vec3(0.5,0.6,0.7)*g2*0.25;
+          col+=vec3(1.0,0.98,0.90)*g*0.9+vec3(0.5,0.6,0.7)*g2*0.20;
           float foam=(1.0-smoothstep(0.0,0.035,-h))
                     *smoothstep(0.35,0.75,fbm(pf*60.0+SEED));  // breaking coastline
           col+=vec3(0.9)*foam*0.7;
         } else {
           vec3 alb=base*(0.75+0.5*det);
           alb=mix(vec3(0.72,0.66,0.50)*(0.8+0.4*det),alb,smoothstep(0.0,0.04,h));
-          if(uLife>0.5){
-            float veg=smoothstep(0.01,0.10,h)*(1.0-smoothstep(0.30,0.55,h))
-                     *smoothstep(0.30,0.62,fbm(pf*9.0+SEED*1.3));
-            alb=mix(alb,vec3(0.10,0.30,0.11)*(0.7+0.6*fbm(pf*40.0+SEED)),veg*0.75);
-          }
           col=alb*(0.28+0.80*diff)+vec3(spec*0.06);
         }
       } else if(uSurf<3.5){ // ----- FROZEN: pack ice, cracks, snow, fresnel ---
         vec3 id; vec2 F=voro(pf*13.0+SEED,id);
         if(h<0.0){
           float crack=smoothstep(0.10,0.015,F.y);
-          vec3 ice=mix(vec3(0.78,0.86,0.95),base,0.35)*(0.85+0.25*det);
+          vec3 ice=mix(vec3(0.78,0.86,0.95),uSea,0.30)*(0.85+0.25*det); // frozen hydro
           ice=mix(ice,vec3(0.30,0.50,0.78),crack*0.7);
           float g=pow(max(dot(reflect(-L,ns),V),0.0),48.0);
           float fr=pow(1.0-max(dot(n,V),0.0),2.0);
@@ -612,8 +675,9 @@ const globeFrag = `
               *(1.0-smoothstep(0.25,0.75,depth+(lines-0.5)*0.4)); // shallow only
           vec3 crust=vec3(0.07,0.045,0.04)*(0.8+0.5*hash1(id+3.3));
           crust*=0.3+0.7*max(dot(n,L),0.0);
-          crust+=vec3(0.40,0.05,0.0)*(1.0-depth)*0.25;   // dull heat through crust
-          col=mix(lava,crust,plate*0.92);
+          col=crust*plate*0.92;                          // sunlit part
+          emis=lava*(1.0-plate*0.92)                     // incandescence: not
+              +vec3(0.40,0.05,0.0)*(1.0-depth)*0.25*plate; // dimmed by night
         } else {
           float elev=clamp(h*2.2,0.0,1.0);
           vec3 bas=mix(vec3(0.050,0.035,0.030),vec3(0.28,0.24,0.22),elev);
@@ -624,33 +688,118 @@ const globeFrag = `
           float hot=(fis*(0.25+0.75*vent)+vent*0.25)*(1.0-elev*0.85);
           hot+=(1.0-smoothstep(0.0,0.05,h))*0.5;         // glowing shoreline
           vec3 glow=mix(vec3(0.7,0.08,0.0),vec3(1.0,0.55,0.10),clamp(hot,0.0,1.0));
-          col=bas*(0.22+0.85*diff)+glow*hot;
+          col=bas*(0.22+0.85*diff);
+          emis=glow*hot;
         }
-        col+=vec3(0.55,0.10,0.01)*pow(1.0-max(dot(n,V),0.0),3.0)*0.5;
-      } else { // ----- ROCK (and unknown): strata, regolith, optional life ----
+        emis+=vec3(0.55,0.10,0.01)*pow(1.0-max(dot(n,V),0.0),3.0)*0.5;
+      } else { // ----- ROCK (lifeless -- life goes to the lifeW path) --------
         float strata=0.88+0.24*vnoise(vec3(h*22.0,pf.y*3.0,uSeed*29.0));
         vec3 alb=base*(0.72+0.55*det)*strata;
         if(h<0.0) alb=base*(0.55+0.35*det);          // dry lowland basins
-        if(uLife>0.5){
-          float veg=smoothstep(-0.02,0.08,h)*(1.0-smoothstep(0.28,0.50,h))
-                   *smoothstep(0.32,0.60,fbm(pf*8.0+SEED*1.9));
-          alb=mix(alb,vec3(0.12,0.30,0.10)*(0.7+0.6*fbm(pf*44.0+SEED)),veg*0.7);
-        }
         col=alb*(0.28+0.80*diff)+vec3(spec*0.05);
       }
+      // ===== shared atmosphere: ANY solid world with air gets clouds =====
+      // coverage from atmo DENSITY + storm ACTIVITY (the weather quotient);
+      // only density 0 ("none") is cloudless. Storms twist the deck.
+      if(uDens>0.02){
+        float cov=clamp(0.42+0.45*uDens+0.30*uWx+0.08*uLife,0.0,1.0);
+        float cthr=0.82-0.42*cov;
+        vec3 cw=vec3(fbm(pf*2.2+SEED*9.1),fbm(pf*2.2+SEED*9.7),fbm(pf*2.2+SEED*10.3))-0.5;
+        vec3 cwarp=cw*(0.6+2.6*uWx);
+        vec3 Lt=normalize(L-n*dot(n,L));
+        vec3 nsh=normalize(n+Lt*0.045);              // shadow lookup toward sun
+        float lat2=asin(clamp(-nsh.y,-1.0,1.0));
+        float lon2=atan(nsh.x,-nsh.z)+uRot;
+        float cl2=cos(lat2);
+        vec3 pfs=vec3(cl2*sin(lon2),-sin(lat2),-cl2*cos(lon2));
+        float clouds=smoothstep(cthr,cthr+0.24,
+          fbm(pf *3.6+cwarp+SEED*7.0)*0.72+fbm(pf *11.0+cwarp*1.6+SEED*8.3)*0.42);
+        float csh   =smoothstep(cthr,cthr+0.24,
+          fbm(pfs*3.6+cwarp+SEED*7.0)*0.72+fbm(pfs*11.0+cwarp*1.6+SEED*8.3)*0.42);
+        col*=1.0-0.45*csh*(1.0-clouds);              // cloud shadows on the deck
+        col=mix(col,uCloud*(0.28+0.85*max(dot(n,L),0.0)),clouds*0.92);
+        emis*=1.0-clouds*0.85;                       // thick cloud veils lava glow
+        cloudsG=clouds;
+        // limb scattering tinted by the actual atmospheric compound
+        col=mix(col,uHaze,pow(1.0-max(dot(n,V),0.0),2.6)*0.45*clamp(uDens*1.6,0.0,1.0));
+      }
+    }
+    // ===== night side: the sun actually sets (crystal keeps its magic) =====
+    if(uSurf>0.5){
+      col*=mix(0.07,1.0,smoothstep(-0.06,0.28,dot(n,L)));
+    }
+    col+=emis;                                       // lava glows in the dark
+    // ===== lightning: storm cells flash inside thick cloud, frequency from
+    // the weather quotient -- and now it lights up the night =====
+    float storm=smoothstep(0.20,1.0,uWx);
+    if(storm>0.001&&cloudsG>0.0){
+      vec3 cid=floor(pf*7.0+SEED);                   // storm cell
+      float lt2=uTime*(0.7+1.6*storm)+hash1(cid+11.1)*9.0;
+      float slot=floor(lt2), ff=fract(lt2);
+      float act=step(1.0-0.30*storm, hash1(cid+vec3(slot*0.618,slot*0.414,slot*0.798)));
+      float env=max(exp(-9.0*ff)*(0.55+0.45*sin(55.0*ff)),0.0); // crackly decay
+      vec3 cc=(cid+vec3(hash1(cid+1.3),hash1(cid+2.9),hash1(cid+5.5)))/7.0;
+      float blob=exp(-dot(pf-cc,pf-cc)*260.0);
+      col+=vec3(0.80,0.85,1.0)*act*env*blob*smoothstep(0.45,0.85,cloudsG)*storm*2.4;
     }
     gl_FragColor=vec4(col,1.0);
   }`;
+// per-COMPOUND appearance: [cloud deck rgb, atmospheric haze rgb] keyed by the
+// game's ATMO compound index, and sea/ice color keyed by the HYDRO compound.
+// Chlorine skies are yellow-green, sulfur yellow, methane/HCN Titan-orange,
+// liquid oxygen pale blue, Titan-style methane lakes dark amber, etc.
+const ATM_TINT={
+  1:[[0.97,0.97,0.98],[0.55,0.62,0.85]],  // nitrogen
+  2:[[0.95,0.97,1.00],[0.50,0.65,0.95]],  // oxygen
+  3:[[0.90,0.95,1.00],[0.35,0.55,0.95]],  // methane (blue scatter)
+  4:[[0.90,0.90,0.90],[0.60,0.60,0.62]],  // carbon monoxide
+  5:[[0.99,0.99,0.99],[0.55,0.65,0.90]],  // water vapor
+  6:[[0.96,0.93,0.80],[0.75,0.68,0.45]],  // ammonia compounds
+  7:[[0.80,0.92,0.55],[0.55,0.75,0.25]],  // chlorine compounds
+  8:[[0.95,0.95,0.92],[0.65,0.65,0.60]],  // methanol, ethanol
+  9:[[0.95,0.88,0.45],[0.80,0.68,0.20]],  // sulfur compounds
+ 10:[[0.85,0.80,0.72],[0.60,0.55,0.45]],  // silicon compounds
+ 11:[[0.95,0.80,0.55],[0.85,0.55,0.25]],  // sodium compounds
+ 12:[[0.92,0.95,0.75],[0.70,0.78,0.40]],  // fluorine compounds
+ 13:[[0.80,0.78,0.78],[0.55,0.52,0.52]],  // metal compounds
+ 14:[[0.95,0.90,0.80],[0.70,0.62,0.48]],  // hydrogen, helium (jovian tan)
+ 15:[[0.99,0.99,0.99],[0.42,0.60,0.95]],  // nitrogen, oxygen (Earth)
+ 16:[[0.97,0.97,0.95],[0.50,0.62,0.88]],  // oxygen, carbon dioxide
+ 17:[[0.95,0.90,0.75],[0.72,0.62,0.40]],  // ammonia, hydrogen
+ 18:[[0.88,0.93,0.85],[0.55,0.68,0.55]],  // methane, ammonia, argon
+ 19:[[0.85,0.93,0.55],[0.62,0.78,0.28]],  // fluorine, chlorine
+ 20:[[0.95,0.75,0.45],[0.85,0.50,0.20]],  // methane, hydrogen cyanide (Titan)
+ 21:[[0.97,0.97,0.99],[0.55,0.65,0.92]],  // oxygen, hydrogen
+ 22:[[0.92,0.90,0.88],[0.60,0.58,0.55]],  // hydrogen
+};
+const SEA_TINT={
+  1:[0.55,0.62,0.80],  // liquid nitrogen
+  2:[0.45,0.62,0.90],  // liquid oxygen (pale blue)
+  3:[0.30,0.22,0.12],  // methane lakes (Titan amber-dark)
+  4:[0.35,0.40,0.50],  // carbon monoxide
+  5:[0.05,0.25,0.55],  // water
+  6:[0.55,0.60,0.70],  // ammonia
+  7:[0.55,0.70,0.25],  // chlorine (yellow-green)
+  8:[0.60,0.65,0.70],  // methanol, ethanol
+  9:[0.70,0.45,0.10],  // molten sulfur
+ 10:[0.45,0.42,0.40],  // silicon (molten rock)
+ 11:[0.70,0.72,0.75],  // liquid sodium (metallic)
+ 12:[0.75,0.78,0.40],  // fluorine
+ 13:[0.72,0.74,0.78],  // liquid metal
+};
+const ATM_DEF=[[0.97,0.93,0.86],[0.66,0.58,0.46]], SEA_DEF=[0.05,0.25,0.55];
 const globeGeom = new PIXI.Geometry().addAttribute('aPos',[-1,-1,1,-1,-1,1,1,1],2);
 globeGeom.addIndex([0,1,2,1,3,2]);
 let globeRot=0;                                  // shared spin angle (radians)
+let globeTime=0;                                 // seconds, drives lightning
 let lastGlobes=[];                               // globes placed last frame (hit test)
 const globePool=[];                              // reusable meshes
 function getGlobeMesh(i){
   while(globePool.length<=i){
     const sh=PIXI.Shader.from(globeVert, globeFrag,
       {uCenter:[0,0], uRadius:10, uRes:[1,1], uRot:0, uTex:PIXI.Texture.WHITE,
-       uSurf:5, uLife:0, uSeed:0});
+       uSurf:5, uLife:0, uSeed:0, uDens:0, uWx:0, uTime:0,
+       uCloud:ATM_DEF[0], uHaze:ATM_DEF[1], uSea:SEA_DEF});
     const m=new PIXI.Mesh(globeGeom, sh);
     globeLayer.addChild(m); globePool.push(m);
   }
@@ -902,8 +1051,15 @@ function syncGlobes(list){
     m.shader.uniforms.uTex=globeTex.get(g.seed);
     const a=g.pl&&g.pl.a;                    // procedural material selectors
     m.shader.uniforms.uSurf=a?a.surftype:5;
-    m.shader.uniforms.uLife=(a&&a.life>0)?1:0;
+    m.shader.uniforms.uLife=a?a.life/255:0;          // life density -> vegetation
+    m.shader.uniforms.uDens=a?Math.min(a.density,5)/5:0;   // atmo density -> clouds
+    m.shader.uniforms.uWx=a?Math.min(Math.max(a.activity,0),4)/4:0; // weather -> storms
     m.shader.uniforms.uSeed=(g.seed%997)/997;
+    m.shader.uniforms.uTime=globeTime;
+    const at=(a&&ATM_TINT[a.atmo])||ATM_DEF;   // compound-driven sky & sea
+    m.shader.uniforms.uCloud=at[0];
+    m.shader.uniforms.uHaze=at[1];
+    m.shader.uniforms.uSea=(a&&SEA_TINT[a.hydro])||SEA_DEF;
   }
   for(let i=list.length;i<globePool.length;i++) globePool[i].visible=false;
 }
@@ -1042,6 +1198,7 @@ app.ticker.add(()=>{
   // planet globes: slow auto-rotation + one fractal tile-row per frame while a
   // full-res surface is being generated.
   globeRot += app.ticker.deltaMS*0.00010;
+  globeTime = (globeTime + app.ticker.deltaMS*0.001) % 3600;
   stepGlobeGen();
   // starfield backdrop: uniforms in CSS px (the same units screenToMap uses --
   // feeding physical framebuffer px here was the DPR zoom-drift bug), then
