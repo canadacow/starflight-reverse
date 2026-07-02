@@ -291,6 +291,12 @@ function sizeFor(pl){
   const a=pl&&pl.a;
   return a?Math.min(4.5,Math.max(0.35,Math.cbrt(a.mass/100))):1;
 }
+// silhouette relief ~ 1/surface gravity: 0.01g rubble deviates ~22% of its
+// radius (Phobos-class potato), 0.1g ~8%, Earth-class sub-pixel. Solid
+// worlds only -- gas giants and the crystal planet stay perfect spheres.
+function reliefFor(a){
+  return (a&&a.surftype>1) ? Math.min(0.22, 0.008/Math.max(0.01, a.mass/100)) : 0;
+}
 const GLOBE_R = 0.0175;              // a 1.0g planet's globe radius, MAP units (matches
                                      // the old dot growth R*0.035 = 0.0175*scale)
 const SURF_COL = {1:0xc9b98a,2:0x3a78e0,3:0xdfe8ff,4:0xff6a30,5:0xb07a4a};
@@ -462,6 +468,8 @@ app.stage.addChildAt(bgSprite, 0);             // BEHIND everything
 const worldScaled = new PIXI.Container(); app.stage.addChild(worldScaled);
 const gGrid = new PIXI.Graphics(); worldScaled.addChild(gGrid);   // grid first (under)
 const gNeb  = new PIXI.Graphics(); worldScaled.addChild(gNeb);    // nebulae over grid
+const hudU  = new PIXI.Graphics(); app.stage.addChild(hudU);  // orbit rings etc,
+                                                              // UNDER the globes
 const globeLayer = new PIXI.Container(); app.stage.addChild(globeLayer); // planets 3D
 const hud   = new PIXI.Graphics(); app.stage.addChild(hud);   // redrawn each frame
 const hudTxt= new PIXI.Container(); app.stage.addChild(hudTxt);// Pn / labels
@@ -486,7 +494,11 @@ const globeVert = `
   }`;
 const globeFrag = `
   precision highp float;
+  #ifdef MESHMODE
+  varying vec3 vDirP;                        // planet-fixed dir (mesh globes)
+  #else
   varying vec2 vP;
+  #endif
   uniform sampler2D uTex;                    // rgb = engine palette, a = height+128
   uniform float uGrid;                       // debug: tile gridlines
   uniform float uEGA;                        // debug: raw EGA palette view
@@ -582,6 +594,20 @@ const globeFrag = `
   #endif
   void main(){
     vec3 L=normalize(vec3(-0.42,-0.35,-0.84));
+    #ifdef MESHMODE
+    // ============ mesh globe prologue: real displaced geometry =============
+    // the vertex shader displaced a sphere by terrain+lobes; reconstruct the
+    // same frame the ray-traced path provides (n view-space, uv, pf, rays)
+    float ca0=cos(uRot), sa0=sin(uRot);
+    vec3 pf=normalize(vDirP);
+    vec3 n=vec3(pf.x*ca0+pf.z*sa0, pf.y, -pf.x*sa0+pf.z*ca0);
+    float lat=asin(clamp(-pf.y,-1.0,1.0));
+    float lon=atan(pf.x,-pf.z);
+    vec2 uv=vec2(fract(lon/(2.0*PI)+0.5), clamp(0.5-lat/PI,0.0,1.0));
+    float cl=cos(lat);
+    vec3 rd=normalize(vec3(n.x,n.y,D+n.z));
+    float carveShade=1.0;
+    #else
     float r2=dot(vP,vP);
     float RMAX=1.0+uRelief, rmax2=RMAX*RMAX;       // terrain shell on moonlets
     #ifdef S_CRYSTAL
@@ -612,17 +638,25 @@ const globeFrag = `
     // planet-fixed surface point + per-planet noise offset
     float cl=cos(lat);
     vec3 pf=vec3(cl*sin(lon), -sin(lat), -cl*cos(lon));
+    #endif
     vec3 SEED=vec3(uSeed*37.0,uSeed*17.0,uSeed*23.0);
     vec3 emis=vec3(0.0);                           // survives the night side
     float cloudsG=0.0;                             // cloud cover (for lightning)
     vec4 tx=texture2D(uTex,uv);
     float h=tx.a*2.0-1.0;                          // signed height, -1..1
     vec3 base=tx.rgb;                              // authentic contour palette
-    // moonlet silhouette: carve the limb by the ACTUAL terrain -- the ray
-    // only hits where its closest approach dips under the local elevation
+    #ifndef MESHMODE
+    // quad-globe moonlets are promoted to real displaced meshes in JS; this
+    // path only ever sees uRelief=0, kept for safety
+    float carveShade=1.0;
     if(uRelief>0.0005){
-      if(sqrt(max(D*D-b*b,0.0)) > 1.0+uRelief*h) discard;
+      float lob=(vnoise(pf*1.7+SEED)-0.5)*2.0;
+      float Rloc=1.0+uRelief*(0.60*lob+0.40*h);
+      float closest=sqrt(max(D*D-b*b,0.0));
+      if(closest>Rloc) discard;
+      carveShade=0.45+0.55*clamp((Rloc-closest)/(uRelief*0.35),0.0,1.0);
     }
+    #endif
     // relief: bump the shading normal with the real heightmap gradient; the
     // same 4 taps give a smoothed height (hs) for clean, unspeckled coasts
     float a1=texture2D(uTex,uv+vec2(0.004,0.0)).a, a2=texture2D(uTex,uv-vec2(0.004,0.0)).a;
@@ -1046,6 +1080,7 @@ const globeFrag = `
       #endif
     }
     #endif
+    col*=carveShade;                        // moonlet crevice/limb shading
     // ===== DEBUG: raw EGA palette view ('p') -- the untouched ToAlbedo
     // texture with simple diffuse, no procedural materials/clouds/emissives
     if(uEGA>0.5){
@@ -1196,6 +1231,57 @@ const ICE_DEF=[[0.88,0.93,0.99],[0.55,0.72,0.92]];
 // photochemical smog strength by ATMO compound: organics photolyze under UV
 // into tholin haze (Titan). Methane/HCN worst; ammonia + sulfur hazy too.
 const SMOG={3:0.35, 18:0.45, 20:0.70, 6:0.30, 17:0.35, 9:0.30, 8:0.20};
+// ============= displaced-geometry globes for moonlets =======================
+// Low-gravity bodies (relief > 2% of radius) render as REAL geometry: a
+// 96x48 sphere grid displaced in the vertex shader by the actual height
+// texture plus low-frequency lobes, depth-tested, running the SAME material
+// fragment code via a MESHMODE variant. Big worlds keep the ray-traced quad.
+const globeMeshVert = `
+  attribute vec2 aLL;                        // lon [0..2PI], lat [-PI/2..PI/2]
+  uniform vec2 uCenter,uRes;
+  uniform float uRadius,uRot,uRelief,uSeed;
+  uniform sampler2D uTex;
+  varying vec3 vDirP;
+  float hash1(vec3 p){
+    p=fract(p*0.3183099+vec3(0.11,0.17,0.13)); p*=17.0;
+    return fract(p.x*p.y*p.z*(p.x+p.y+p.z));
+  }
+  float vnoise(vec3 p){
+    vec3 i=floor(p), f=fract(p); vec3 u=f*f*(3.0-2.0*f);
+    return mix(mix(mix(hash1(i),            hash1(i+vec3(1,0,0)),u.x),
+                   mix(hash1(i+vec3(0,1,0)),hash1(i+vec3(1,1,0)),u.x),u.y),
+               mix(mix(hash1(i+vec3(0,0,1)),hash1(i+vec3(1,0,1)),u.x),
+                   mix(hash1(i+vec3(0,1,1)),hash1(i+vec3(1,1,1)),u.x),u.y),u.z);
+  }
+  void main(){
+    float lon=aLL.x, lat=aLL.y;
+    float cl=cos(lat);
+    vec3 pf=vec3(cl*sin(lon), -sin(lat), -cl*cos(lon));
+    vDirP=pf;
+    vec2 uv=vec2(fract(lon/6.2831853+0.5), clamp(0.5-lat/3.14159265,0.0,1.0));
+    float h=texture2D(uTex,uv).a*2.0-1.0;              // real terrain (VTF)
+    vec3 SEED=vec3(uSeed*37.0,uSeed*17.0,uSeed*23.0);
+    float lob=(vnoise(pf*1.7+SEED)-0.5)*2.0;
+    float r=1.0+uRelief*(0.60*lob+0.40*h);
+    float ca=cos(uRot), sa=sin(uRot);
+    vec3 nv=vec3(pf.x*ca+pf.z*sa, pf.y, -pf.x*sa+pf.z*ca); // planet->view
+    vec3 w=vec3(nv.x*r, nv.y*r, 4.1666667+nv.z*r);
+    float s=1.0/sqrt(16.361111);
+    vec2 scr=uCenter+(w.xy/w.z)/s*uRadius;
+    vec2 ndc=vec2(scr.x/uRes.x*2.0-1.0, 1.0-scr.y/uRes.y*2.0);
+    float zn=clamp((w.z-2.1666667)/4.0,0.0,1.0)*2.0-1.0;
+    gl_Position=vec4(ndc*w.z, zn*w.z, w.z);
+  }`;
+const sphereGeom=(()=>{
+  const NX=96, NY=48, pos=[], idx=[];
+  for(let y=0;y<=NY;y++) for(let x=0;x<=NX;x++)
+    pos.push(x/NX*2*Math.PI, (y/NY-0.5)*Math.PI);
+  for(let y=0;y<NY;y++) for(let x=0;x<NX;x++){
+    const a=y*(NX+1)+x, b=a+1, c=a+NX+1, d=c+1;
+    idx.push(a,b,c, b,d,c);
+  }
+  return new PIXI.Geometry().addAttribute('aLL',pos,2).addIndex(idx);
+})();
 // authored surface sites (fixed ruins + quest artifacts), grouped per system
 // for the map layer; the City of the Ancients is the >=10-ruin cluster
 const SITE_BY_SYS=(()=>{
@@ -1285,18 +1371,27 @@ function siteFor(pl){
   }
   return s;
 }
-const globeProgs={};
-function globeShaderFor(key){
-  let p=globeProgs[key];
-  if(!p){ p=PIXI.Program.from(globeVert, VARIANT_DEFS[key]+globeFrag); globeProgs[key]=p; }
-  return new PIXI.Shader(p,
-    {uCenter:[0,0], uRadius:10, uRes:[1,1], uRot:0, uTex:PIXI.Texture.WHITE,
+function globeUniforms(){
+  return {uCenter:[0,0], uRadius:10, uRes:[1,1], uRot:0, uTex:PIXI.Texture.WHITE,
      uLife:0, uSeed:0, uDens:0, uWx:0, uTime:0, uHyd:0, uSmog:0, uGMass:0.5,
      uGrid:0, uEGA:0, uRelief:0,
      uHMean:0, uHSpan:0.5,
      uCloud:ATM_DEF[0], uHaze:ATM_DEF[1], uSea:SEA_DEF,
      uVegLo:VEG_DEF[0], uVegHi:VEG_DEF[1], uIce:ICE_DEF[0], uIce2:ICE_DEF[1],
-     uSites:new Float32Array(32), uSiteK:new Float32Array(16), uNSites:0});
+     uSites:new Float32Array(32), uSiteK:new Float32Array(16), uNSites:0};
+}
+const globeProgs={}, meshGlobeProgs={};
+function globeShaderFor(key){
+  let p=globeProgs[key];
+  if(!p){ p=PIXI.Program.from(globeVert, VARIANT_DEFS[key]+globeFrag); globeProgs[key]=p; }
+  return new PIXI.Shader(p, globeUniforms());
+}
+function meshGlobeShaderFor(key){
+  let p=meshGlobeProgs[key];
+  if(!p){ p=PIXI.Program.from(globeMeshVert,
+            '#define MESHMODE\n'+VARIANT_DEFS[key]+globeFrag);
+          meshGlobeProgs[key]=p; }
+  return new PIXI.Shader(p, globeUniforms());
 }
 function getGlobeMesh(i){
   while(globePool.length<=i){
@@ -1305,6 +1400,18 @@ function getGlobeMesh(i){
     globeLayer.addChild(m); globePool.push(m);
   }
   return globePool[i];
+}
+const meshGlobePool=[];
+function getMeshGlobe(i){
+  while(meshGlobePool.length<=i){
+    const m=new PIXI.Mesh(sphereGeom, meshGlobeShaderFor('ROCK'));
+    m._skey='ROCK';
+    const st=new PIXI.State();
+    st.depthTest=true; st.depthMask=true; st.blend=false; st.culling=false;
+    m.state=st;
+    propLayer.addChild(m); meshGlobePool.push(m);
+  }
+  return meshGlobePool[i];
 }
 
 // texture cache (seed -> PIXI.Texture) + which entries are full-res already.
@@ -1467,7 +1574,7 @@ function drawScaled(){
 // overlaps a neighbour because the tile is 1 unit and the disc is half of it.
 const SHOW_LO=8, SHOW_HI=26;               // disc screen radius (px) to reveal detail
 function drawHUD(){
-  hud.clear(); hitList.length=0;
+  hud.clear(); hudU.clear(); hitList.length=0;
   const frameGlobes=[];                       // globes to place this frame
   while(hudTxt.children.length) hudTxt.removeChildAt(0).destroy();
   const W=sw(), H=shh();
@@ -1492,9 +1599,10 @@ function drawHUD(){
     if(t>0){                                 // ---- orbital system, fills the disc
       const occ=occSlots(s.mask), maxs=maxOrbit(s);
       const outer=R*SYS_FILL, step=outer/maxs;
-      hud.lineStyle(Math.max(1,Math.min(2,R*0.006)),0x2b3550,0.85*t);
-      for(const slot of occ) hud.drawCircle(c.x,c.y, step*slot);
-      hud.lineStyle(0);
+      // orbit rings live UNDER the globes (they're paths, not foreground)
+      hudU.lineStyle(Math.max(1,Math.min(2,R*0.006)),0x2b3550,0.85*t);
+      for(const slot of occ) hudU.drawCircle(c.x,c.y, step*slot);
+      hudU.lineStyle(0);
       // sun and planets both scale with the disc; the sun is always clearly
       // bigger than a planet at system zoom (capped at deep planet zoom).
       const sunR = Math.max(2.5, Math.min(R*0.07, 90));
@@ -1526,7 +1634,9 @@ function drawHUD(){
           hud.beginFill(col,t); hud.drawCircle(px,py, sel?pr+2:(hovp?pr+1:pr)); hud.endFill();
           hud.lineStyle(0);
         } else if(sel){                        // selection ring around the globe
-          hud.lineStyle(2,0x66d9ff,0.9); hud.drawCircle(px,py,pr+3); hud.lineStyle(0);
+          hud.lineStyle(2,0x66d9ff,0.9);       // (clear the potato's lobes too)
+          hud.drawCircle(px,py,pr*(1+reliefFor(pl&&pl.a))+3);
+          hud.lineStyle(0);
         }
         if(t>0.7 && R>36 && pr<80){
           const lb=new PIXI.Text('P'+(occ.indexOf(slot)+1),
@@ -1733,6 +1843,8 @@ function syncProps(list){
   for(const g of list){
     const cellPx=CELL_RAD*g.r;
     if(!g.pl || cellPx<1.0) continue;        // a cell isn't even a pixel yet
+    if(reliefFor(g.pl.a)>0.02) continue;     // displaced moonlets: props would
+                                             // sink/float vs the lumpy surface
     // authored sites: ancient ruins + pinned recent (log) ruins
     for(const t of (DATA.sites||[])){
       if(t[0]!==g.pl.x||t[1]!==g.pl.y||t[2]!==g.pl.orbit||t[3]===1) continue;
@@ -1805,12 +1917,21 @@ function computeDeposits(p, img){
 // place/update the globe meshes for this frame; hide the rest of the pool
 function syncGlobes(list){
   lastGlobes=list;
-  for(let i=0;i<list.length;i++){
-    const g=list[i], m=getGlobeMesh(i);
-    m.visible=true;
+  let qi=0, mi=0;                            // quad pool / mesh pool cursors
+  for(const g of list){
     const a=g.pl&&g.pl.a;                    // procedural material selectors
     const key=shaderKeyFor(a);               // per-class compiled variant
-    if(m._skey!==key){ m.shader=globeShaderFor(key); m._skey=key; }
+    // moonlets (relief > 2% of radius) get REAL displaced geometry
+    const meshMode=reliefFor(a)>0.02;
+    let m;
+    if(meshMode){
+      m=getMeshGlobe(mi++);
+      if(m._skey!==key){ m.shader=meshGlobeShaderFor(key); m._skey=key; }
+    } else {
+      m=getGlobeMesh(qi++);
+      if(m._skey!==key){ m.shader=globeShaderFor(key); m._skey=key; }
+    }
+    m.visible=true;
     m.shader.uniforms.uCenter[0]=g.px; m.shader.uniforms.uCenter[1]=g.py;
     m.shader.uniforms.uRadius=g.r;
     m.shader.uniforms.uRes[0]=sw(); m.shader.uniforms.uRes[1]=shh();
@@ -1823,10 +1944,7 @@ function syncGlobes(list){
     m.shader.uniforms.uTime=globeTime;
     m.shader.uniforms.uGrid=showGrid?1:0;
     m.shader.uniforms.uEGA=egaView?1:0;
-    // silhouette relief ~ 1/surface gravity, capped at 5% of radius; only
-    // solid worlds (gas giants and the crystal planet stay perfect spheres)
-    m.shader.uniforms.uRelief=(a&&a.surftype>1)
-      ? Math.min(0.05, 0.0035/Math.max(0.01, a.mass/100)) : 0;
+    m.shader.uniforms.uRelief=reliefFor(a);
     const at=(a&&ATM_TINT[a.atmo])||ATM_DEF;   // compound-driven sky & sea
     m.shader.uniforms.uCloud=at[0];
     m.shader.uniforms.uHaze=at[1];
@@ -1847,7 +1965,8 @@ function syncGlobes(list){
     m.shader.uniforms.uSiteK=st.kind;
     m.shader.uniforms.uNSites=st.n;
   }
-  for(let i=list.length;i<globePool.length;i++) globePool[i].visible=false;
+  for(let i=qi;i<globePool.length;i++) globePool[i].visible=false;
+  for(let i=mi;i<meshGlobePool.length;i++) meshGlobePool[i].visible=false;
 }
 
 // ------------------------------------------------------------------ interaction
