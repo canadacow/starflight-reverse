@@ -443,8 +443,9 @@ const globeFrag = `
     if(r2>rmax2) discard;
     #else
     if(r2>rmax2){
-      // outside the limb: soft atmospheric halo (haze = atmo compound color)
-      if(r2>1.55||uDens<0.05) discard;             // halo needs an atmosphere
+      // outside the limb: soft atmospheric halo (haze = atmo compound color);
+      // none of it in EGA mode -- the original had no atmosphere rendering
+      if(r2>1.55||uDens<0.05||uEGA>0.5) discard;
       float rr=sqrt(r2);
       // halo scale height follows atmo DENSITY: thin air hugs the limb,
       // dense air reaches well past it
@@ -1180,6 +1181,210 @@ const ICE_DEF=[[0.88,0.93,0.99],[0.55,0.72,0.92]];
 // photochemical smog strength by ATMO compound: organics photolyze under UV
 // into tholin haze (Titan). Methane/HCN worst; ammonia + sulfur hazy too.
 const SMOG={3:0.35, 18:0.45, 20:0.70, 6:0.30, 17:0.35, 9:0.30, 8:0.20};
+// =========================== detailed nebulae ================================
+// At galaxy zoom nebulae stay the poster's flat discs. Zooming in crossfades
+// them into wispy volumetric-looking clouds: domain-warped density + ridged
+// filaments, an irregular noise-modulated boundary (no circular edge), dense
+// glowing cores. Pattern is in MAP units and seeded per nebula -- fully
+// deterministic and locked to the map, like the starfield.
+const nebFrag=`
+  precision highp float;
+  varying vec2 vP;
+  uniform float uSeed,uFade,uRadMap;
+  uniform vec3 uCol;
+  uniform sampler2D uNoiseTex;
+  float vnoise(vec3 p){
+    vec3 i=floor(p), f=fract(p);
+    f=f*f*(3.0-2.0*f);
+    vec2 uv2=(i.xy+vec2(37.0,17.0)*i.z)+f.xy;
+    vec2 rg=texture2D(uNoiseTex,(uv2+0.5)*(1.0/256.0)).rg;
+    return mix(rg.x,rg.y,f.z);
+  }
+  float fbm(vec3 p){
+    float s=0.0,a=0.5;
+    for(int i=0;i<5;i++){ s+=a*vnoise(p); p=p*2.03+vec3(13.7,7.1,5.3); a*=0.5; }
+    return s;
+  }
+  void main(){
+    float r=length(vP);
+    if(r>1.0) discard;
+    vec2 dir=vP/max(r,1e-4);
+    vec3 p=vec3(vP*uRadMap*0.55, uSeed*61.0);      // map-unit local coords
+    // irregular boundary: the cloud's extent varies with direction
+    float edge=0.62+0.30*fbm(vec3(dir*1.8,uSeed*23.0));
+    float env=1.0-smoothstep(edge*0.30,edge,r);
+    if(env<=0.002) discard;
+    // real-nebula rendering (Trifid): huge soft luminous lobes, colors in
+    // LARGE regions, a glowing heart, sparse DARK dust rifts -- with the
+    // contrast pushed so the lobes and lanes stay definitive
+    vec2 w=vec2(fbm(p*0.5+vec3(7.7,0.0,0.0)),fbm(p*0.5+vec3(0.0,3.1,0.0)))-0.5;
+    float den=fbm(p*0.8+vec3(w*1.6,0.0))*0.68+fbm(p*2.0+vec3(w*1.0,5.5))*0.32;
+    float body=clamp((den-0.34)*2.3,0.0,1.0)*env;
+    body=body*body*(3.0-2.0*body);                 // smooth soft response
+    float fR=fbm(p*0.7+vec3( w*1.4, 9.1));         // emission pinks
+    float fC=fbm(p*0.9+vec3(-w*1.2,17.3));         // reflection blues
+    float fY=fbm(p*1.1+vec3(w.yx*1.3,31.7));       // rarer golds/greens
+    float wR=pow(max(fR-0.34,0.0)*1.9,1.4)*(0.6+0.8*fract(uSeed*3.7));
+    float wC=pow(max(fC-0.34,0.0)*1.9,1.4)*(0.6+0.8*fract(uSeed*5.3));
+    float wY=pow(max(fY-0.45,0.0)*2.2,2.0)*(0.35+0.75*fract(uSeed*7.9));
+    vec3 c=uCol*0.22;                              // faint base tint
+    c+=mix(vec3(0.95,0.30,0.38),vec3(0.80,0.30,0.80),fract(uSeed*2.3))*wR;
+    c+=vec3(0.30,0.70,1.00)*wC;
+    c+=mix(vec3(0.95,0.85,0.30),vec3(0.35,0.90,0.50),fract(uSeed*4.1))*wY;
+    c+=vec3(1.0,0.92,0.90)*pow(body,3.0)*0.70;     // glowing heart, stronger
+    c*=(0.28+1.10*body);
+    // dark dust lanes: thin veins in a few provinces, cutting DEEP
+    float lane=(1.0-smoothstep(0.0,0.09,abs(2.0*fbm(p*1.3+vec3(w*1.1,42.0))-1.0)))
+              *smoothstep(0.42,0.60,fbm(p*0.6+vec3(21.0,13.0,3.0)));
+    c*=1.0-lane*0.85*env;
+    c=c/(1.0+c*0.85)*1.25;                         // Reinhard tone-map
+    float a=clamp(body*1.30,0.0,1.0)*0.95*uFade;
+    gl_FragColor=vec4(c*a, a);                     // premultiplied
+  }`;
+const nebLayer=new PIXI.Container();
+app.stage.addChildAt(nebLayer, app.stage.getChildIndex(hudU)); // over flat map
+const nebPool=[];
+function getNeb(i){
+  while(nebPool.length<=i){
+    const sh=PIXI.Shader.from(sunVert,nebFrag,
+      {uCenter:[0,0],uRadius:10,uRes:[1,1],uSeed:0,uFade:0,uRadMap:1,
+       uCol:[0.25,0.59,0.92],uNoiseTex:noiseTex});
+    const m=new PIXI.Mesh(globeGeom,sh);
+    nebLayer.addChild(m); nebPool.push(m);
+  }
+  return nebPool[i];
+}
+function syncNebs(){
+  // crossfade: flat poster discs below scale 25, full wisps above 50;
+  // the map gridlines bow out over the same band
+  const fade=Math.min(1,Math.max(0,(cam.scale-25)/25));
+  gNeb.alpha=1-fade;
+  gGrid.alpha=1-fade;
+  let used=0;
+  if(fade>0.001){
+    const NC=[((NEB_COLOR>>16)&255)/255,((NEB_COLOR>>8)&255)/255,(NEB_COLOR&255)/255];
+    for(const nb of DATA.nebulae){
+      const radMap=NEB_R*nb[2];
+      const p=proj(nb[0],nb[1]);
+      const rpx=radMap*cam.scale*1.15;
+      if(p.x<-rpx||p.x>sw()+rpx||p.y<-rpx||p.y>shh()+rpx) continue;
+      const m=getNeb(used++);
+      m.visible=true;
+      const u=m.shader.uniforms;
+      u.uCenter[0]=p.x; u.uCenter[1]=p.y;
+      u.uRadius=rpx; u.uRes[0]=sw(); u.uRes[1]=shh();
+      u.uRadMap=radMap; u.uSeed=(nb[0]*31+nb[1]*7)%997/997;
+      u.uFade=fade; u.uCol=NC;
+    }
+  }
+  for(let i=used;i<nebPool.length;i++) nebPool[i].visible=false;
+}
+// ============================ shader suns ====================================
+// System-view suns as ray-traced impostors: granulating photosphere with limb
+// darkening, wispy corona, prominence flares off the limb, diffraction spikes
+// and core blowout -- class-colored, animated, ADDITIVE so they truly glow.
+const sunVert=`
+  attribute vec2 aPos;
+  varying vec2 vP;
+  uniform vec2 uCenter; uniform float uRadius; uniform vec2 uRes;
+  void main(){
+    vP=aPos;
+    vec2 scr=uCenter+aPos*uRadius;
+    gl_Position=vec4(scr.x/uRes.x*2.0-1.0, 1.0-scr.y/uRes.y*2.0, 0.0, 1.0);
+  }`;
+const sunFrag=`
+  precision highp float;
+  varying vec2 vP;
+  uniform float uTime,uSeed,uEGA;
+  uniform vec3 uCol;
+  uniform sampler2D uNoiseTex;
+  float vnoise(vec3 p){
+    vec3 i=floor(p), f=fract(p);
+    f=f*f*(3.0-2.0*f);
+    vec2 uv2=(i.xy+vec2(37.0,17.0)*i.z)+f.xy;
+    vec2 rg=texture2D(uNoiseTex,(uv2+0.5)*(1.0/256.0)).rg;
+    return mix(rg.x,rg.y,f.z);
+  }
+  float fbm(vec3 p){
+    float s=0.0,a=0.5;
+    for(int i=0;i<4;i++){ s+=a*vnoise(p); p=p*2.03+vec3(13.7,7.1,5.3); a*=0.5; }
+    return s;
+  }
+  void main(){
+    float r=length(vP);
+    if(r>1.0) discard;
+    vec2 dir=vP/max(r,1e-4);
+    float ang=atan(vP.y,vP.x);
+    const float RD=0.30;                          // photosphere radius
+    float w=smoothstep(1.0,0.68,r);               // window to the quad edge
+    if(uEGA>0.5){                                 // 'p': the flat EGA disc
+      if(r>RD) discard;
+      gl_FragColor=vec4(uCol,1.0);
+      return;
+    }
+    vec3 col=vec3(0.0);
+    if(r<RD){
+      // photosphere on a HEAT RAMP: the body stays saturated star-color;
+      // only the hottest few percent push toward white (like the photos)
+      vec2 p=vP/RD;
+      float z=sqrt(max(1.0-dot(p,p),0.0));
+      vec3 sp=vec3(p*1.4,z)+vec3(uSeed*31.0);
+      vec3 tf=vec3(0.0,0.0,uTime*0.10);
+      float g1=fbm(sp*9.0+tf);                    // convective mottle
+      float g2=vnoise(sp*30.0-tf*2.0);            // fine grain
+      float act=smoothstep(0.52,0.72,fbm(sp*2.6+tf*0.5));   // active regions
+      float fil=(1.0-smoothstep(0.0,0.07,abs(fbm(sp*5.0+tf*0.3)-0.5)))
+               *smoothstep(0.45,0.62,fbm(sp*1.8+tf*0.2));   // sparse dark
+      float spot=smoothstep(0.30,0.18,fbm(sp*3.3-tf*0.2));  //   threads/spots
+      float hh=0.62+0.28*g1+0.10*g2;
+      hh+=act*(0.35+0.25*g2);                     // bright active patches
+      hh-=fil*0.14+spot*0.45;
+      hh*=0.55+0.45*pow(z,0.6);                   // mild limb darkening
+      hh*=1.25;
+      col=uCol*hh;
+      col=mix(col,vec3(1.0,0.97,0.90),smoothstep(0.95,1.5,hh)); // hottest->white
+    }
+    col+=uCol*exp(-abs(r-RD)*40.0)*0.6;           // thin chromosphere rim
+    float d=max(r-RD,0.0);
+    float wisp=fbm(vec3(dir*2.3,uTime*0.05)+vec3(uSeed*29.0));
+    col+=uCol*(exp(-d*12.0)*0.85+exp(-d*3.5)*0.16)          // saturated corona,
+        *(0.55+0.60*wisp)*w*(r<RD?0.0:1.0);                 // hugging the limb
+    // prominences: SPARSE discrete loops arcing off the limb and back
+    float sel=pow(max(fbm(vec3(dir*1.7,uTime*0.03)+vec3(uSeed*11.0))-0.52,0.0)*4.0,1.4);
+    float arc=sin(clamp(d/0.10,0.0,1.0)*3.14159);
+    col+=uCol*vec3(1.0,0.78,0.72)*sel*arc*1.3*w*(r>RD?1.0:0.0);
+    // starburst: faint, outside the disc only (it's a lens artifact)
+    float sp4=pow(abs(cos(ang*2.0)),40.0)+0.35*pow(abs(sin(ang*2.0)),40.0);
+    col+=uCol*sp4*exp(-d*3.0)*0.35*w*(r>RD?1.0:0.0);
+    gl_FragColor=vec4(col,1.0);
+  }`;
+const sunLayer=new PIXI.Container();
+app.stage.addChildAt(sunLayer, app.stage.getChildIndex(globeLayer)); // under globes
+const sunPool=[];
+function getSun(i){
+  while(sunPool.length<=i){
+    const sh=PIXI.Shader.from(sunVert,sunFrag,
+      {uCenter:[0,0],uRadius:10,uRes:[1,1],uTime:0,uSeed:0,uEGA:0,
+       uCol:[1,0.9,0.6],uNoiseTex:noiseTex});
+    const m=new PIXI.Mesh(globeGeom,sh);
+    m.state.blendMode=PIXI.BLEND_MODES.ADD;
+    sunLayer.addChild(m); sunPool.push(m);
+  }
+  return sunPool[i];
+}
+function syncSuns(list){
+  for(let i=0;i<list.length;i++){
+    const s2=list[i], m=getSun(i);
+    m.visible=true;
+    const u=m.shader.uniforms;
+    u.uCenter[0]=s2.px; u.uCenter[1]=s2.py;
+    u.uRadius=s2.r/0.30;                       // photosphere = the old disc
+    u.uRes[0]=sw(); u.uRes[1]=shh();
+    u.uTime=globeTime; u.uSeed=s2.seed; u.uEGA=egaView?1:0;
+    u.uCol=[((s2.col>>16)&255)/255,((s2.col>>8)&255)/255,(s2.col&255)/255];
+  }
+  for(let i=list.length;i<sunPool.length;i++) sunPool[i].visible=false;
+}
 // ============= displaced-geometry globes for moonlets =======================
 // Low-gravity bodies (relief > 2% of radius) render as REAL geometry: a
 // 96x48 sphere grid displaced in the vertex shader by the actual height
@@ -1397,10 +1602,11 @@ function nativeOf(seed){
 }
 function cacheTex(seed, tex, hi){
   if(globeTex.has(seed)) globeTex.get(seed).destroy(true);
-  else if(globeTex.size>=8){                     // small LRU
-    const old=globeTex.keys().next().value;
-    globeTex.get(old).destroy(true); globeTex.delete(old); globeHi.delete(old);
-  }
+  else if(globeTex.size>=64){                    // LRU: must exceed the max
+    const old=globeTex.keys().next().value;      // globes visible at once
+    globeTex.get(old).destroy(true);             // (dense clusters show DOZENS
+    globeTex.delete(old); globeHi.delete(old);   // of systems' planets) or
+  }                                              // eviction churn flickers
   globeTex.set(seed, tex);
   if(hi) globeHi.add(seed); else globeHi.delete(seed);
 }
@@ -1545,6 +1751,7 @@ const SHOW_LO=8, SHOW_HI=26;               // disc screen radius (px) to reveal 
 function drawHUD(){
   hud.clear(); hudU.clear(); hitList.length=0;
   const frameGlobes=[];                       // globes to place this frame
+  const frameSuns=[];                         // shader suns to place this frame
   while(hudTxt.children.length) hudTxt.removeChildAt(0).destroy();
   const W=sw(), H=shh();
   const R = TILE_R*cam.scale;               // disc radius in screen px (fills the tile)
@@ -1575,7 +1782,15 @@ function drawHUD(){
       // sun and planets both scale with the disc; the sun is always clearly
       // bigger than a planet at system zoom (capped at deep planet zoom).
       const sunR = Math.max(2.5, Math.min(R*0.07, 90));
-      hud.beginFill(starCol,1); hud.drawCircle(c.x,c.y, sunR); hud.endFill();
+      // ONE switch point for the whole system: every body goes detailed
+      // together the moment the orbital view is fully faded in (t=1)
+      const detailed = t>=1;
+      if(detailed){
+        frameSuns.push({px:c.x,py:c.y,r:sunR,col:starCol,
+                        seed:(s.x*131+s.y*57)%997/997});
+      } else {
+        hud.beginFill(starCol,1); hud.drawCircle(c.x,c.y, sunR); hud.endFill();
+      }
       for(const slot of occ){
         const rr=step*slot;
         const pl=s.planets.find(q=>q.orbit===slot);
@@ -1590,9 +1805,10 @@ function drawHUD(){
         }
         const col=(pl&&pl.a)?(SURF_COL[pl.a.surftype]??0x8899bb):0x667088;
         const sel=pl&&pl===selPlanet, hovp=pl&&pl===hoverPlanet;
-        // big enough for the 3D globe? use the full-res texture if ready
+        // detailed view: every planet in the system flips to its 3D globe at
+        // the SAME zoom (sub-3px bodies keep the dot -- indistinguishable)
         let asGlobe=false;
-        if(pl && pr>14){
+        if(pl && detailed && pr>2.5){
           if(globeTex.has(pl.seed)){
             frameGlobes.push({px,py,r:pr,seed:pl.seed,pl});
             asGlobe=true;
@@ -1673,6 +1889,8 @@ function drawHUD(){
       hudTxt.addChild(t);
     }
   }
+  syncNebs();
+  syncSuns(frameSuns);
   syncGlobes(frameGlobes);
   syncProps(frameGlobes);
 }
