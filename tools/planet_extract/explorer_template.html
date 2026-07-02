@@ -358,12 +358,17 @@ const globeFrag = `
     p=fract(p*0.3183099+vec3(0.11,0.17,0.13)); p*=17.0;
     return fract(p.x*p.y*p.z*(p.x+p.y+p.z));
   }
+  // PRECOMPUTED value noise: one LINEAR texture tap replaces the 8-corner
+  // hash lattice (iq's two-slice trick: G = R shifted by the z-slice offset,
+  // so bilinear filtering does x/y and one mix does z). ~8x less ALU; this
+  // is what keeps the fans quiet on the heavy ice/cloud shaders.
+  uniform sampler2D uNoiseTex;
   float vnoise(vec3 p){
-    vec3 i=floor(p), f=fract(p); vec3 u=f*f*(3.0-2.0*f);
-    return mix(mix(mix(hash1(i),            hash1(i+vec3(1,0,0)),u.x),
-                   mix(hash1(i+vec3(0,1,0)),hash1(i+vec3(1,1,0)),u.x),u.y),
-               mix(mix(hash1(i+vec3(0,0,1)),hash1(i+vec3(1,0,1)),u.x),
-                   mix(hash1(i+vec3(0,1,1)),hash1(i+vec3(1,1,1)),u.x),u.y),u.z);
+    vec3 i=floor(p), f=fract(p);
+    f=f*f*(3.0-2.0*f);
+    vec2 uv2=(i.xy+vec2(37.0,17.0)*i.z)+f.xy;
+    vec2 rg=texture2D(uNoiseTex,(uv2+0.5)*(1.0/256.0)).rg;
+    return mix(rg.x,rg.y,f.z);
   }
   // rotate the domain each octave (iq's matrix) so octaves don't share axes
   // and the lattice repetition stops reading as a pattern
@@ -1118,17 +1123,14 @@ const globeMeshVert = `
   uniform vec2 uCenter,uRes;
   uniform float uRadius,uRot,uRelief,uSeed;
   uniform sampler2D uTex;
+  uniform sampler2D uNoiseTex;
   varying vec3 vDirP;
-  float hash1(vec3 p){
-    p=fract(p*0.3183099+vec3(0.11,0.17,0.13)); p*=17.0;
-    return fract(p.x*p.y*p.z*(p.x+p.y+p.z));
-  }
-  float vnoise(vec3 p){
-    vec3 i=floor(p), f=fract(p); vec3 u=f*f*(3.0-2.0*f);
-    return mix(mix(mix(hash1(i),            hash1(i+vec3(1,0,0)),u.x),
-                   mix(hash1(i+vec3(0,1,0)),hash1(i+vec3(1,1,0)),u.x),u.y),
-               mix(mix(hash1(i+vec3(0,0,1)),hash1(i+vec3(1,0,1)),u.x),
-                   mix(hash1(i+vec3(0,1,1)),hash1(i+vec3(1,1,1)),u.x),u.y),u.z);
+  float vnoise(vec3 p){                       // 1-tap precomputed value noise
+    vec3 i=floor(p), f=fract(p);
+    f=f*f*(3.0-2.0*f);
+    vec2 uv2=(i.xy+vec2(37.0,17.0)*i.z)+f.xy;
+    vec2 rg=texture2D(uNoiseTex,(uv2+0.5)*(1.0/256.0)).rg;
+    return mix(rg.x,rg.y,f.z);
   }
   void main(){
     float lon=aLL.x, lat=aLL.y;
@@ -1186,6 +1188,7 @@ const globeGeom = new PIXI.Geometry().addAttribute('aPos',[-1,-1,1,-1,-1,1,1,1],
 globeGeom.addIndex([0,1,2,1,3,2]);
 let globeRot=0;                                  // shared spin angle (radians)
 let globeTime=0;                                 // seconds, drives lightning
+let lastBgKey='';                                // starfield re-render gate
 let lastGlobes=[];                               // globes placed last frame (hit test)
 const globePool=[];                              // reusable meshes
 // Shader programs are compiled PER SURFACE CLASS, lazily, and cached --
@@ -1248,8 +1251,30 @@ function siteFor(pl){
   }
   return s;
 }
+// the precomputed noise lattice: R = random bytes, G = R shifted by the
+// (37,17) z-slice offset the shader expects; REPEAT + LINEAR, fixed seed so
+// every session renders identical planets
+const noiseTex=(()=>{
+  let s=0x9d2c5680>>>0;
+  const rnd=()=>{ s^=s<<13; s>>>=0; s^=s>>>17; s^=s<<5; s>>>=0; return s&0xFF; };
+  const R=new Uint8Array(256*256);
+  for(let i=0;i<R.length;i++) R[i]=rnd();
+  const buf=new Uint8Array(256*256*4);
+  for(let y=0;y<256;y++) for(let x=0;x<256;x++){
+    const i=y*256+x;
+    buf[i*4]  =R[i];
+    buf[i*4+1]=R[((y+17)&255)*256+((x+37)&255)];
+    buf[i*4+2]=0; buf[i*4+3]=255;
+  }
+  const t=PIXI.Texture.fromBuffer(buf,256,256,{alphaMode:PIXI.ALPHA_MODES.NPM});
+  t.baseTexture.wrapMode=PIXI.WRAP_MODES.REPEAT;
+  t.baseTexture.scaleMode=PIXI.SCALE_MODES.LINEAR;
+  t.baseTexture.mipmap=PIXI.MIPMAP_MODES.OFF;
+  return t;
+})();
 function globeUniforms(){
-  return {uCenter:[0,0], uRadius:10, uRes:[1,1], uRot:0, uTex:PIXI.Texture.WHITE,
+  return {uNoiseTex:noiseTex,
+     uCenter:[0,0], uRadius:10, uRes:[1,1], uRot:0, uTex:PIXI.Texture.WHITE,
      uLife:0, uSeed:0, uDens:0, uWx:0, uTime:0, uHyd:0, uSmog:0, uGMass:0.5,
      uGrid:0, uEGA:0, uRelief:0,
      uHMean:0, uHSpan:0.5,
@@ -1992,11 +2017,17 @@ app.ticker.add(()=>{
   // starfield backdrop: uniforms in CSS px (the same units screenToMap uses --
   // feeding physical framebuffer px here was the DPR zoom-drift bug), then
   // render the shader quad into the screen-sized background texture.
-  bgShader.uniforms.uCamXY[0]=cam.x; bgShader.uniforms.uCamXY[1]=cam.y;
-  bgShader.uniforms.uCamZoom=cam.scale;
-  bgShader.uniforms.iResolution[0]=sw(); bgShader.uniforms.iResolution[1]=shh();
-  if(bgTexture.width!==sw()||bgTexture.height!==shh()) bgTexture.resize(sw(),shh());
-  app.renderer.render(bgMesh, {renderTexture: bgTexture, clear: true});
+  // The field is deterministic in camera space, so ONLY re-render when the
+  // camera or viewport actually changed -- it burns real GPU otherwise.
+  const bgKey=cam.x+'|'+cam.y+'|'+cam.scale+'|'+sw()+'|'+shh();
+  if(bgKey!==lastBgKey){
+    lastBgKey=bgKey;
+    bgShader.uniforms.uCamXY[0]=cam.x; bgShader.uniforms.uCamXY[1]=cam.y;
+    bgShader.uniforms.uCamZoom=cam.scale;
+    bgShader.uniforms.iResolution[0]=sw(); bgShader.uniforms.iResolution[1]=shh();
+    if(bgTexture.width!==sw()||bgTexture.height!==shh()) bgTexture.resize(sw(),shh());
+    app.renderer.render(bgMesh, {renderTexture: bgTexture, clear: true});
+  }
   placeScaled(); drawHUD();
 });
 
