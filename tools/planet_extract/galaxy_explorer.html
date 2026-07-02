@@ -79,7 +79,7 @@
   </div>
   <div class="col center">
     <div id="stage"></div>
-    <div class="hint" id="hint">drag = pan &nbsp; wheel = zoom galaxy&rarr;system&rarr;planet &nbsp; click a planet to visit &nbsp; drag a globe to spin it &nbsp; (0,0 lower-left)</div>
+    <div class="hint" id="hint">drag = pan &nbsp; wheel = zoom galaxy&rarr;system&rarr;planet &nbsp; click a planet to survey (true size) &nbsp; click again for low orbit &nbsp; drag a globe to spin it &nbsp; (0,0 lower-left)</div>
     <div class="badge" id="badge"></div>
     <div class="coord" id="coord"></div>
     <button class="backbtn show" id="back">&#8862; fit galaxy</button>
@@ -284,7 +284,14 @@ if (typeof module!=='undefined') module.exports = SFFract;
 const MAPMAXY = 220;                 // 0,0 is lower-left; galaxy is 250 wide x 220 tall
 const NEB_R = 29/24;                 // map-unit radius per nebula species class
 const NEB_COLOR = 0x3f96eb;
-const GLOBE_R = 0.0175;              // a planet's globe radius, MAP units (matches
+// mass -> displayed size: the PLANET record's 16-bit mass word (1..~1000 for
+// solid worlds, 1000..10000 for gas giants; 100 ~ 1.0g). Cube-root scaling
+// keeps the spread perceptual: moonlet ~0.35x, 1g world 1x, gas giant ~4.5x.
+function sizeFor(pl){
+  const a=pl&&pl.a;
+  return a?Math.min(4.5,Math.max(0.35,Math.cbrt(a.mass/100))):1;
+}
+const GLOBE_R = 0.0175;              // a 1.0g planet's globe radius, MAP units (matches
                                      // the old dot growth R*0.035 = 0.0175*scale)
 const SURF_COL = {1:0xc9b98a,2:0x3a78e0,3:0xdfe8ff,4:0xff6a30,5:0xb07a4a};
 const hex = n => '#'+n.toString(16).padStart(6,'0');
@@ -447,9 +454,12 @@ const globeFrag = `
   precision highp float;
   varying vec2 vP;
   uniform sampler2D uTex;                    // rgb = engine palette, a = height+128
-  uniform float uRot,uLife,uSeed,uDens,uWx,uTime,uHyd; // life density, atmo
-                                             // density 0..1, weather 0..1,
-                                             // seconds, has-sea
+  uniform float uRot,uLife,uSeed,uDens,uWx,uTime,uHyd,uGMass; // life density,
+                                             // atmo density 0..1, weather 0..1,
+                                             // seconds, has-sea, giant mass 0..1
+  uniform float uHMean,uHSpan;               // this planet's height mean/spread
+                                             // (vortex = deviation from its own
+                                             // distribution, not from zero)
   uniform vec3 uCloud,uHaze,uSea;            // per-COMPOUND tints: cloud deck,
                                              // atmospheric haze, exotic seas
   uniform vec3 uVegLo,uVegHi;                // photosynthetic pigment (plains,
@@ -598,17 +608,71 @@ const globeFrag = `
     }
     #endif
     #ifdef S_GAS
-    { // ================================ GAS GIANT ============================
-      // latitude bands pulled from the planet's real palette column, domain-
-      // warped by two fbm octave stacks -> jovian flow. No terrain, soft limb.
-      float w1=fbm(pf*vec3(1.5,5.0,1.5)+SEED);
-      float w2=fbm(pf*vec3(4.0,14.0,4.0)+SEED*2.0);
-      float y=clamp(uv.y+(w1-0.5)*0.16+(w2-0.5)*0.05,0.02,0.98);
-      vec3 band=texture2D(uTex,vec2(fract(uSeed*3.7),y)).rgb;
-      band*=0.82+0.5*w2;
-      float diff=max(dot(n,L),0.0);
-      float rim=pow(1.0-max(dot(n,V),0.0),2.0);
-      col=band*(0.30+0.80*diff)+band*rim*0.35;
+    { // ============ GAS GIANT: cloud decks from the REAL terrain data =======
+      // The fractal height field IS the weather map -- sampling it directly
+      // preserves the great storms (the old shader read one palette column
+      // and erased all longitude structure). Flow-warped, streaked into jets,
+      // colored on a mass-keyed REALISTIC ladder (ice-giant blue -> Saturn
+      // gold -> jovian rust; Sol's giants land right), and lit like a cloud
+      // ball: wrap diffuse (SSS through the deck), limb haze, terminator
+      // forward-scatter. No EGA palette anywhere.
+      // 1D zonal structure: alternating belts/zones + jet phase per latitude
+      float lat01=uv.y;
+      float band=fbm(vec3(lat01*6.0,uSeed*31.0,2.7))*0.62
+                +fbm(vec3(lat01*15.0,uSeed*57.0,5.1))*0.38;
+      float jet =fbm(vec3(lat01*10.0,uSeed*77.0,9.3))-0.5;
+      // shear turbulence, strongest at belt/zone boundaries
+      float bgrad=abs(fbm(vec3((lat01+0.004)*6.0,uSeed*31.0,2.7))
+                     -fbm(vec3((lat01-0.004)*6.0,uSeed*31.0,2.7)));
+      vec3 w=vec3(fbm(pf*vec3(1.8,6.0,1.8)+SEED),
+                  fbm(pf*vec3(1.8,6.0,1.8)+SEED*1.31),0.0)-0.5;
+      float turb=0.010+bgrad*0.10;
+      // the REAL terrain, sheared into streaks by differential rotation:
+      // box-smear ALONG longitude (all taps wrapped -> no date-line seam),
+      // phase-shifted per jet, curled hardest at the shear boundaries
+      float ph=jet*0.15+w.x*turb*2.5;
+      float yv=clamp(uv.y+w.y*turb,0.02,0.98);
+      float hstreak=0.0;
+      for(int i=0;i<5;i++){
+        float o=(float(i)-2.0)*0.030;
+        hstreak+=texture2D(uTex,vec2(fract(uv.x+ph+o),yv)).a;
+      }
+      hstreak=hstreak*0.4-1.0;                       // mean of 5, to -1..1
+      // coherent vortices: anomalies vs the PLANET'S OWN height distribution
+      // (mean + spread passed in) survive the shear -- the Great Spot
+      float hloc=texture2D(uTex,vec2(fract(uv.x+w.x*0.012),
+                                     clamp(uv.y+w.y*0.012,0.02,0.98))).a*2.0-1.0;
+      float dev=(hloc-uHMean)/uHSpan;
+      float vort=smoothstep(1.15,1.75,abs(dev));
+      float deck=clamp((band*2.0-1.0)*0.85+(hstreak-uHMean)*0.55
+                      +(fbm(pf*9.0+w*3.0+SEED*5.0)-0.5)*0.14,-1.0,1.0);
+      float dl2=mix(deck,sign(dev),vort*0.75)*0.5+0.5;
+      vec3 iceA=vec3(0.10,0.22,0.42), iceB=vec3(0.20,0.42,0.66),
+           iceC=vec3(0.52,0.74,0.88), iceD=vec3(0.88,0.95,0.98);
+      vec3 satA=vec3(0.42,0.32,0.18), satB=vec3(0.70,0.57,0.36),
+           satC=vec3(0.87,0.78,0.58), satD=vec3(0.95,0.91,0.80);
+      vec3 jovA=vec3(0.38,0.19,0.09), jovB=vec3(0.66,0.42,0.22),
+           jovC=vec3(0.88,0.78,0.62), jovD=vec3(0.96,0.93,0.87);
+      float ti=1.0-smoothstep(0.10,0.30,uGMass);       // ice-giant weight
+      float tj=smoothstep(0.35,0.70,uGMass);           // jovian weight
+      vec3 cA=mix(mix(satA,jovA,tj),iceA,ti), cB=mix(mix(satB,jovB,tj),iceB,ti),
+           cC=mix(mix(satC,jovC,tj),iceC,ti), cD=mix(mix(satD,jovD,tj),iceD,ti);
+      vec3 alb=mix(cA,cB,smoothstep(0.00,0.38,dl2));
+      alb=mix(alb,cC,smoothstep(0.38,0.68,dl2));
+      alb=mix(alb,cD,smoothstep(0.68,0.92,dl2));
+      // great-storm vortices blush salmon (Great Red Spot), ringed by their
+      // own bright collar where they plow into the surrounding jet
+      alb=mix(alb,vec3(0.78,0.38,0.20),vort*0.65*(0.30+0.70*tj));
+      alb=mix(alb,cD,smoothstep(0.70,1.15,abs(dev))*(1.0-vort)*0.35);
+      // crisp belt/zone boundaries darken slightly at the shear lines
+      alb*=1.0-clamp(bgrad*4.0,0.0,0.25);
+      float pole=smoothstep(0.55,0.95,abs(pf.y));      // cool polar hoods
+      alb=mix(alb,alb*vec3(0.55,0.62,0.75),pole*0.45);
+      float wrapd=pow(clamp((dot(n,L)+0.40)/1.40,0.0,1.0),1.15);
+      float ndv=max(dot(n,V),0.0);
+      col=alb*(0.10+1.00*wrapd);
+      col+=cD*pow(1.0-ndv,2.4)*0.30*(0.25+0.75*wrapd); // limb haze (SSS glow)
+      col+=alb*pow(1.0-abs(dot(n,L)),7.0)*0.18;        // terminator scatter
     }
     #endif
     #ifdef SOLID
@@ -1032,13 +1096,34 @@ function shaderKeyFor(a){
   if(a.surftype===4) return 'MOLTEN';
   return a.density>0?'ROCK':'LUNAR';
 }
+// per-seed height distribution (from the validated 48x24 mercator): the gas
+// giant shader detects storm vortices as deviations from the planet's OWN
+// mean/spread, since gas maps are heavily skewed (Saturn's mean is ~98/127).
+const hStats=new Map();
+function heightStats(seed){
+  let s=hStats.get(seed);
+  if(!s){
+    const surf=DATA.surfaces[seed];
+    if(!surf) s={mean:0,span:0.5};
+    else{
+      const h=b64(surf.h);
+      let m=0; for(let i=0;i<h.length;i++) m+=h[i];
+      m/=h.length;
+      let v=0; for(let i=0;i<h.length;i++){const d=h[i]-m; v+=d*d;}
+      s={mean:(m-128)/127, span:Math.max(0.08,2.0*Math.sqrt(v/h.length)/127)};
+    }
+    hStats.set(seed,s);
+  }
+  return s;
+}
 const globeProgs={};
 function globeShaderFor(key){
   let p=globeProgs[key];
   if(!p){ p=PIXI.Program.from(globeVert, VARIANT_DEFS[key]+globeFrag); globeProgs[key]=p; }
   return new PIXI.Shader(p,
     {uCenter:[0,0], uRadius:10, uRes:[1,1], uRot:0, uTex:PIXI.Texture.WHITE,
-     uLife:0, uSeed:0, uDens:0, uWx:0, uTime:0, uHyd:0, uSmog:0,
+     uLife:0, uSeed:0, uDens:0, uWx:0, uTime:0, uHyd:0, uSmog:0, uGMass:0.5,
+     uHMean:0, uHSpan:0.5,
      uCloud:ATM_DEF[0], uHaze:ATM_DEF[1], uSea:SEA_DEF,
      uVegLo:VEG_DEF[0], uVegHi:VEG_DEF[1]});
 }
@@ -1158,7 +1243,7 @@ function minScale(){ return Math.max(sw()/GW, shh()/GH); }
 // largest zoom = a planet's GLOBE fills ~the screen (one continuous zoom:
 // galaxy -> system tile -> planet). The system disc fills the view around
 // scale = min(screen)*0.5/TILE_R; keep wheeling to dive to a single planet.
-function maxScale(){ return (Math.min(sw(),shh())*0.42)/GLOBE_R; }
+function maxScale(){ return (Math.min(sw(),shh())*0.42)/(GLOBE_R*0.35); } // smallest moonlet can still fill the view
 // keep the galaxy covering the viewport: clamp a {x,y,scale} camera so no edge
 // pulls inside the screen and it's never zoomed out past the cover scale.
 // Operates in place on any cam-like object; used for both the target and the
@@ -1236,11 +1321,13 @@ function drawHUD(){
       // sun and planets both scale with the disc; the sun is always clearly
       // bigger than a planet at system zoom (capped at deep planet zoom).
       const sunR = Math.max(2.5, Math.min(R*0.07, 90));
-      const pr   = Math.max(1.8, GLOBE_R*cam.scale);   // planet dot / globe radius
       hud.beginFill(starCol,1); hud.drawCircle(c.x,c.y, sunR); hud.endFill();
       for(const slot of occ){
         const rr=step*slot;
         const pl=s.planets.find(q=>q.orbit===slot);
+        // globe radius scales with the planet's actual MASS (cbrt) so a gas
+        // giant dwarfs a moonlet at the same camera distance
+        const pr=Math.max(1.8, GLOBE_R*(pl?sizeFor(pl):1)*cam.scale);
         const seed=pl?pl.seed:slot*2654435761, a=planetAngle(seed);
         const px=c.x+rr*Math.cos(a), py=c.y+rr*Math.sin(a);
         if(px<-pr-8||px>W+pr+8||py<-pr-8||py>H+pr+8){   // planet offscreen
@@ -1310,6 +1397,10 @@ function syncGlobes(list){
     const vg=(a&&VEG_TINT[a.atmo])||VEG_DEF;   // pigment keyed to atmo chemistry
     m.shader.uniforms.uVegLo=vg[0]; m.shader.uniforms.uVegHi=vg[1];
     m.shader.uniforms.uSmog=(a&&SMOG[a.atmo])||0; // tholin photochemical haze
+    m.shader.uniforms.uGMass=a?Math.min(1,Math.max(0,(a.mass-1000)/9000)):0.5;
+    const hst=heightStats(g.seed);             // per-planet height distribution
+    m.shader.uniforms.uHMean=hst.mean;
+    m.shader.uniforms.uHSpan=hst.span;
   }
   for(let i=list.length;i<globePool.length;i++) globePool[i].visible=false;
 }
@@ -1351,13 +1442,20 @@ function planetMapCoord(pl){
   const a=planetAngle(pl.seed);
   return {x:s.x+r*Math.cos(a), y:s.y-r*Math.sin(a)};
 }
-// center on a planet and dive until its globe fills most of the view; start
-// generating its full-res surface right away so the globe is ready on arrival.
+// center on a planet, in TWO stages. First visit: "survey distance" -- a
+// standard camera distance for every planet, so its rendered size shows its
+// real mass (a gas giant looms, a moonlet is a marble). Focus again (click
+// the globe / re-click in the list): drop to standard high orbit above the
+// SURFACE, where any planet fills the viewport. Full-res generation starts
+// immediately so the globe is ready on arrival.
 function focusPlanet(pl){
   const mc=planetMapCoord(pl);
-  const fill=(Math.min(sw(),shh())*0.35)/GLOBE_R;
+  const sf=sizeFor(pl);
+  const survey=(Math.min(sw(),shh())*0.16)/GLOBE_R;          // fixed distance
+  const orbit =Math.min(maxScale(),(Math.min(sw(),shh())*0.35)/(GLOBE_R*sf));
+  const target=(selPlanet===pl && cam.scale>survey*0.9)?orbit:survey;
   const p=proj(mc.x,mc.y);
-  startTween(Math.min(maxScale(),fill), mc.x, mc.y, p.x, p.y, sw()/2, shh()/2, 1.6);
+  startTween(target, mc.x, mc.y, p.x, p.y, sw()/2, shh()/2, 1.6);
   requestGlobe(pl.seed);
 }
 // animated "fit galaxy": zoom out to minScale with the galaxy center gliding to
@@ -1537,7 +1635,8 @@ function showInfo(pl){
     const val=bad.length?0:Math.max(pts*5*1000,100);
     h+=`<hr style="border-color:var(--edge)">`;
     h+=`<div><span class="k">surface</span> ${DATA.surf[a.surftype]||'?'}</div>`;
-    h+=`<div><span class="k">gravity</span> ${(a.mass/100).toFixed(1)} g</div>`;
+    h+=`<div><span class="k">gravity</span> ${(a.mass/100).toFixed(1)} g `+
+       `<span style="opacity:.55">(mass ${a.mass})</span></div>`;
     h+=`<div><span class="k">temp band</span> ${DATA.temp[a.coldest]||'?'} .. ${DATA.temp[a.warmest]||'?'}</div>`;
     const DENS=['none','very thin','thin','moderate','dense','very dense'];
     const WX=['calm','mild','moderate','stormy','violent'];
