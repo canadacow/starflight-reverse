@@ -468,20 +468,53 @@ const globeFrag = `
           alb=mix(vec3(0.72,0.66,0.50)*(0.8+0.4*det),alb,smoothstep(0.0,0.04,h));
           col=alb*(0.28+0.80*diff)+vec3(spec*0.06);
         }
-      } else if(uSurf<3.5){ // ----- FROZEN: pack ice, cracks, snow, fresnel ---
-        vec3 id; vec2 F=voro(pf*13.0+SEED,id);
-        if(h<0.0){
-          float crack=smoothstep(0.10,0.015,F.y);
-          vec3 ice=mix(vec3(0.78,0.86,0.95),uSea,0.30)*(0.85+0.25*det); // frozen hydro
-          ice=mix(ice,vec3(0.30,0.50,0.78),crack*0.7);
-          float g=pow(max(dot(reflect(-L,ns),V),0.0),48.0);
-          float fr=pow(1.0-max(dot(n,V),0.0),2.0);
-          col=ice*(0.32+0.75*diff)+vec3(0.9,0.95,1.0)*g*0.5+vec3(0.25,0.45,0.75)*fr*0.35;
-        } else {
-          float sn=smoothstep(0.10,0.35,h+0.25*det-length(vec2(hx,hy))*1.2);
-          vec3 alb=mix(base*(0.65+0.5*det),vec3(0.88,0.92,0.97),sn);
-          col=alb*(0.28+0.80*diff)+vec3(spec*0.20*sn);
-        }
+      } else if(uSurf<3.5){ // ----- FROZEN: Europa/Pluto-style ice world -----
+        // Ice is BRIGHT and low-contrast: structure comes from fracture
+        // systems, not noise grain. Chemistry matters: the ice is tinted by
+        // the frozen HYDRO compound (uSea), old fractures are stained by
+        // atmospheric chemistry fallout (tholins colored via uHaze).
+        vec3 stain=mix(vec3(0.45,0.32,0.22),uHaze*0.55,0.5);
+        vec3 wrp=vec3(fbm(pf*2.5+SEED),fbm(pf*2.5+SEED*1.4),fbm(pf*2.5+SEED*1.8))-0.5;
+        vec3 idA; vec2 FA=voro(pf*3.5+wrp*1.4+SEED,idA);      // major lineae
+        vec3 idB; vec2 FB=voro(pf*12.0+wrp*2.2+SEED*2.0,idB); // fine fractures
+        float lineae=1.0-smoothstep(0.0,0.035,FA.y);          // long arcs
+        float fine  =1.0-smoothstep(0.0,0.020,FB.y);
+        float seaM=1.0-smoothstep(-0.006,0.012,hs);           // frozen sea mask
+        // frozen seas: smooth young ice, gentle convection-cell shading
+        // (Sputnik Planitia), stained crack systems
+        vec3 seaIce=mix(vec3(0.86,0.91,0.97),uSea,0.18);
+        seaIce*=0.94+0.10*fbm(pf*5.0+SEED*3.3);
+        seaIce=mix(seaIce,stain,lineae*0.45+fine*0.20);
+        // land: deep smooth snowpack -- snow HIDES fine relief, so coverage
+        // is decided by smoothed elevation + large coherent scour patches,
+        // never by per-texel slope (that reads as static)
+        float hl=clamp(hs*2.0,0.0,1.0);                       // elevation band
+        float scour=smoothstep(0.45,0.75,fbm(pf*3.2+SEED*4.4)+hl*0.35);
+        vec3 snow=vec3(0.93,0.96,1.00)*(0.97+0.03*fbm(pf*7.0+SEED*2.7));
+        vec3 blueIce=mix(vec3(0.60,0.75,0.90),uSea,0.22);
+        vec3 land=mix(snow,blueIce,scour*0.65);               // scoured ice fields
+        float rocky=smoothstep(0.55,0.95,hl+0.3*(fbm(pf*5.0+SEED*6.1)-0.5));
+        land=mix(land,mix(vec3(0.55,0.52,0.50),base,0.4)*0.85,rocky*0.35);
+        land=mix(land,stain,fine*0.10);
+        // composite with pressure ridges piling up along the coastline
+        float ridge=exp(-abs(hs)*90.0)*0.5;
+        vec3 alb=mix(land,seaIce,seaM);
+        alb=mix(alb,vec3(0.99,1.00,1.00),ridge*(0.55+0.45*fbm(pf*40.0+SEED)));
+        alb*=0.93+0.12*fbm(pf*1.3+SEED*8.8);   // broad regional ice provinces
+        // lighting: relief from a WIDE smoothed gradient only -- the fractal's
+        // per-column grain must never show through deep snowpack
+        float b1=texture2D(uTex,uv+vec2(0.014,0.0)).a-texture2D(uTex,uv-vec2(0.014,0.0)).a;
+        float b2=texture2D(uTex,uv+vec2(0.0,0.028)).a-texture2D(uTex,uv-vec2(0.0,0.028)).a;
+        vec3 nf=normalize(n-(b1*east+b2*south)*3.5);
+        vec3 nn=mix(nf,n,seaM*0.9);
+        float dif=max(dot(nn,L),0.0);
+        float sheen=pow(max(dot(reflect(-L,nn),V),0.0),24.0)*(0.25+0.35*seaM);
+        float glit=pow(max(vnoise(pf*260.0+SEED)-0.80,0.0)*5.0,2.0)
+                  *pow(max(dot(reflect(-L,nn),V),0.0),3.0)*0.9;
+        float fr=pow(1.0-max(dot(n,V),0.0),2.5);
+        col=alb*(0.16+0.95*dif);
+        col+=vec3(0.95,0.98,1.00)*(sheen+glit);
+        col+=mix(vec3(0.30,0.45,0.70),uSea,0.3)*fr*0.30;
       } else if(uSurf<4.5){ // ----- MOLTEN: Io-style lava world, fully
         // procedural (no palette). Seas = incandescent blackbody lava with
         // crusted plates whose seams glow; land = near-black basalt shield
