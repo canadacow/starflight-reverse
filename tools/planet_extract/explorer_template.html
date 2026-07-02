@@ -288,6 +288,8 @@ const globeFrag = `
                                              // atmospheric haze, exotic seas
   uniform vec3 uVegLo,uVegHi;                // photosynthetic pigment (plains,
                                              // forest) keyed to atmo chemistry
+  uniform vec3 uIce,uIce2;                   // frozen-phase hydro compound:
+                                             // ice sheet + scour/deep accent
   uniform float uSmog;                       // photochemical haze 0..1 (tholins)
   // PERSPECTIVE ray-traced sphere, matching the engine renderers: the original
   // FORTH (ORBIT-OV) runs a real 3D pipeline and the remake's planet shader
@@ -620,10 +622,9 @@ const globeFrag = `
         float b1=w1-w2, b2=w3-w4;                             // wide gradient
         float hc=mix(hw,hs,0.35);                             // coast field
         float seaM=1.0-smoothstep(-0.020,0.045,hc);           // frozen sea mask
-        // frozen seas: smooth young ice, gentle convection-cell shading
-        // (Sputnik Planitia), stained crack systems
-        vec3 seaIce=mix(vec3(0.86,0.91,0.97),uSea,0.18);
-        seaIce*=0.94+0.10*fbm(pf*5.0+SEED*3.3);
+        // frozen seas: smooth young ice in the compound's TRUE frozen-phase
+        // color, gentle convection-cell shading (Sputnik), stained cracks
+        vec3 seaIce=uIce*(0.94+0.10*fbm(pf*5.0+SEED*3.3));
         seaIce=mix(seaIce,stain,lineae*0.45+fine*0.20);
         // land: deep smooth snowpack -- snow HIDES fine relief, so coverage
         // is decided by smoothed elevation + large coherent scour patches,
@@ -633,9 +634,8 @@ const globeFrag = `
         // scoured ice and rock only develop with real elevation
         float upland=smoothstep(0.03,0.22,hc);
         float scour=smoothstep(0.45,0.75,fbm(pf*3.2+SEED*4.4)+hl*0.35)*upland;
-        vec3 snow=vec3(0.93,0.96,1.00)*(0.97+0.03*fbm(pf*7.0+SEED*2.7));
-        vec3 blueIce=mix(vec3(0.60,0.75,0.90),uSea,0.22);
-        vec3 land=mix(snow,blueIce,scour*0.65);               // scoured ice fields
+        vec3 snow=mix(vec3(0.95,0.97,1.00),uIce,0.30)*(0.97+0.03*fbm(pf*7.0+SEED*2.7));
+        vec3 land=mix(snow,uIce2,scour*0.65);                 // scoured ice fields
         float rocky=smoothstep(0.55,0.95,hl+0.3*(fbm(pf*5.0+SEED*6.1)-0.5))*upland;
         land=mix(land,mix(vec3(0.55,0.52,0.50),base,0.4)*0.85,rocky*0.35);
         land=mix(land,stain,fine*0.10);
@@ -661,7 +661,7 @@ const globeFrag = `
         float fr=pow(1.0-max(dot(n,V),0.0),2.5);
         col=alb*(0.16+0.95*clamp(dif+crf.x*1.2,0.0,1.2));
         col+=vec3(0.95,0.98,1.00)*(sheen+glit);
-        col+=mix(vec3(0.30,0.45,0.70),uSea,0.3)*fr*0.30;
+        col+=uIce2*fr*0.32;                    // fresnel rim in the compound's hue
       }
       #endif
       #ifdef S_MOLTEN
@@ -888,6 +888,37 @@ const VEG_TINT={
   9 :[[0.42,0.30,0.08],[0.200,0.130,0.030]], // sulfur            ochre-yellow
 };
 const VEG_DEF=[[0.24,0.29,0.11],[0.043,0.130,0.038]];
+// FROZEN-phase color per HYDRO compound: [ice sheet, scour/deep accent].
+// Solid O2 is pale blue, sulfur ice Io-yellow, methane frost tholin-tan
+// (Pluto), nitrogen a pinkish glaze (Sputnik), ammonia dirty cream, metals
+// steel-grey -- water is the only classically BLUE ice.
+const ICE_TINT={
+  1:[[0.93,0.91,0.90],[0.80,0.72,0.74]],  // nitrogen (pinkish glaze)
+  2:[[0.80,0.88,0.98],[0.45,0.62,0.90]],  // oxygen (solid O2 = pale blue)
+  3:[[0.92,0.88,0.78],[0.72,0.58,0.42]],  // methane (tholin-tanned cream)
+  4:[[0.85,0.87,0.90],[0.60,0.65,0.72]],  // carbon monoxide
+  5:[[0.88,0.93,0.99],[0.55,0.72,0.92]],  // water (the blue one)
+  6:[[0.90,0.87,0.78],[0.68,0.62,0.50]],  // ammonia (dirty cream)
+  7:[[0.88,0.93,0.72],[0.60,0.72,0.35]],  // chlorine (pale yellow-green)
+  8:[[0.90,0.90,0.90],[0.65,0.66,0.68]],  // methanol/ethanol (plain white)
+  9:[[0.92,0.85,0.45],[0.75,0.62,0.20]],  // sulfur (Io yellow)
+ 10:[[0.80,0.78,0.75],[0.55,0.52,0.48]],  // silicon (grey)
+ 11:[[0.88,0.88,0.86],[0.66,0.66,0.62]],  // sodium
+ 12:[[0.90,0.92,0.70],[0.68,0.72,0.40]],  // fluorine (pale yellow)
+ 13:[[0.78,0.79,0.82],[0.52,0.54,0.60]],  // metal (steel)
+ // mixed-gas ATMO compounds: when a frozen world has hydro "none", its ice
+ // is the frozen-out atmosphere, so color from the air instead
+ 14:[[0.88,0.89,0.92],[0.62,0.65,0.72]],  // hydrogen/helium frost
+ 15:[[0.90,0.92,0.96],[0.62,0.72,0.88]],  // N2/O2 (nitrogen glaze)
+ 16:[[0.92,0.95,0.99],[0.60,0.72,0.90]],  // O2/CO2 (dry ice, bright)
+ 17:[[0.90,0.87,0.78],[0.68,0.62,0.50]],  // ammonia/hydrogen (cream)
+ 18:[[0.91,0.87,0.76],[0.70,0.60,0.44]],  // methane/ammonia/argon (tan)
+ 19:[[0.88,0.93,0.72],[0.60,0.72,0.35]],  // fluorine/chlorine (yellow-green)
+ 20:[[0.92,0.88,0.78],[0.72,0.58,0.42]],  // methane/HCN (tholin tan)
+ 21:[[0.88,0.93,0.99],[0.55,0.72,0.92]],  // O2/H2 (water frost, blue)
+ 22:[[0.88,0.89,0.92],[0.62,0.65,0.72]],  // hydrogen
+};
+const ICE_DEF=[[0.88,0.93,0.99],[0.55,0.72,0.92]];
 // photochemical smog strength by ATMO compound: organics photolyze under UV
 // into tholin haze (Titan). Methane/HCN worst; ammonia + sulfur hazy too.
 const SMOG={3:0.35, 18:0.45, 20:0.70, 6:0.30, 17:0.35, 9:0.30, 8:0.20};
@@ -949,7 +980,7 @@ function globeShaderFor(key){
      uLife:0, uSeed:0, uDens:0, uWx:0, uTime:0, uHyd:0, uSmog:0, uGMass:0.5,
      uHMean:0, uHSpan:0.5,
      uCloud:ATM_DEF[0], uHaze:ATM_DEF[1], uSea:SEA_DEF,
-     uVegLo:VEG_DEF[0], uVegHi:VEG_DEF[1]});
+     uVegLo:VEG_DEF[0], uVegHi:VEG_DEF[1], uIce:ICE_DEF[0], uIce2:ICE_DEF[1]});
 }
 function getGlobeMesh(i){
   while(globePool.length<=i){
@@ -1225,6 +1256,9 @@ function syncGlobes(list){
     const hst=heightStats(g.seed);             // per-planet height distribution
     m.shader.uniforms.uHMean=hst.mean;
     m.shader.uniforms.uHSpan=hst.span;
+    // frozen-phase colors: hydro compound, else the frozen-out ATMOSPHERE
+    const ic=(a&&(ICE_TINT[a.hydro]||ICE_TINT[a.atmo]))||ICE_DEF;
+    m.shader.uniforms.uIce=ic[0]; m.shader.uniforms.uIce2=ic[1];
   }
   for(let i=list.length;i<globePool.length;i++) globePool[i].visible=false;
 }
