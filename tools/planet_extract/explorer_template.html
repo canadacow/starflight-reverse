@@ -691,11 +691,23 @@ const globeFrag = `
         // the frozen HYDRO compound (uSea), old fractures are stained by
         // atmospheric chemistry fallout (tholins colored via uHaze).
         vec3 stain=mix(vec3(0.45,0.32,0.22),uHaze*0.55,0.5);
+        // punch up the frozen-compound tints (the raw table is pastel and
+        // washes out under lighting + fresnel + clouds)
+        vec3 iceT =clamp(mix(vec3(dot(uIce ,vec3(0.333))),uIce ,1.7),0.0,1.0);
+        vec3 iceT2=clamp(mix(vec3(dot(uIce2,vec3(0.333))),uIce2,1.5),0.0,1.0);
         vec3 wrp=vec3(fbm(pf*2.5+SEED),fbm(pf*2.5+SEED*1.4),fbm(pf*2.5+SEED*1.8))-0.5;
-        vec3 idA; vec2 FA=voro(pf*3.5+wrp*1.4+SEED,idA);      // major lineae
+        // per-planet fracture scale: some worlds are shattered fine, others
+        // carry a few continent-length lineae
+        float lsc=2.8+2.4*fract(uSeed*3.11);
+        // terrain PROVINCES: the anti-repetition lever. Each feature layer
+        // gets its own low-frequency mask so fractures, craters and rough
+        // shading live in REGIONS instead of tiling the whole globe
+        float provA=smoothstep(0.38,0.62,fbm(pf*1.1+SEED*12.7)); // fractured
+        float provB=smoothstep(0.40,0.60,fbm(pf*1.4+SEED*15.3)); // cratered
+        vec3 idA; vec2 FA=voro(pf*lsc+wrp*1.4+SEED,idA);      // major lineae
         vec3 idB; vec2 FB=voro(pf*12.0+wrp*2.2+SEED*2.0,idB); // fine fractures
-        float lineae=1.0-smoothstep(0.0,0.035,FA.y);          // long arcs
-        float fine  =1.0-smoothstep(0.0,0.020,FB.y);
+        float lineae=(1.0-smoothstep(0.0,0.035,FA.y))*provA;  // long arcs
+        float fine  =(1.0-smoothstep(0.0,0.020,FB.y))*(0.25+0.75*provA);
         // extra-wide height taps: a gently smoothed coast field so the sea/
         // land blend is broad and natural, never a per-texel cliff
         float w1=texture2D(uTex,uv+vec2(0.014,0.0)).a, w2=texture2D(uTex,uv-vec2(0.014,0.0)).a;
@@ -706,7 +718,7 @@ const globeFrag = `
         float seaM=1.0-smoothstep(-0.020,0.045,hc);           // frozen sea mask
         // frozen seas: smooth young ice in the compound's TRUE frozen-phase
         // color, gentle convection-cell shading (Sputnik), stained cracks
-        vec3 seaIce=uIce*(0.94+0.10*fbm(pf*5.0+SEED*3.3));
+        vec3 seaIce=iceT*(0.94+0.10*fbm(pf*5.0+SEED*3.3));
         seaIce=mix(seaIce,stain,lineae*0.45+fine*0.20);
         // land: deep smooth snowpack -- snow HIDES fine relief, so coverage
         // is decided by smoothed elevation + large coherent scour patches,
@@ -715,9 +727,11 @@ const globeFrag = `
         // coastal lowlands stay bright snow (like the sea ice next to them);
         // scoured ice and rock only develop with real elevation
         float upland=smoothstep(0.03,0.22,hc);
-        float scour=smoothstep(0.45,0.75,fbm(pf*3.2+SEED*4.4)+hl*0.35)*upland;
-        vec3 snow=mix(vec3(0.95,0.97,1.00),uIce,0.30)*(0.97+0.03*fbm(pf*7.0+SEED*2.7));
-        vec3 land=mix(snow,uIce2,scour*0.65);                 // scoured ice fields
+        // scour coverage varies per planet (some worlds mostly bare ice)
+        float sc0=0.55-0.28*fract(uSeed*7.77);
+        float scour=smoothstep(sc0,sc0+0.30,fbm(pf*3.2+SEED*4.4)+hl*0.35)*upland;
+        vec3 snow=mix(vec3(0.95,0.97,1.00),iceT,0.40)*(0.97+0.03*fbm(pf*7.0+SEED*2.7));
+        vec3 land=mix(snow,iceT2,scour*0.70);                 // scoured ice fields
         float rocky=smoothstep(0.55,0.95,hl+0.3*(fbm(pf*5.0+SEED*6.1)-0.5))*upland;
         land=mix(land,mix(vec3(0.55,0.52,0.50),base,0.4)*0.85,rocky*0.35);
         land=mix(land,stain,fine*0.10);
@@ -726,13 +740,52 @@ const globeFrag = `
         vec3 alb=mix(land,seaIce,seaM);
         alb=mix(alb,vec3(0.99,1.00,1.00),ridge*(0.55+0.45*fbm(pf*40.0+SEED)));
         alb*=0.93+0.12*fbm(pf*1.3+SEED*8.8);   // broad regional ice provinces
+        // ===== planetary character, seeded per world: the icy-moon spectrum
+        // runs Enceladus (blinding) -> Europa (stained) -> Ganymede (two-
+        // toned) -> Callisto (dark, dust-choked) -> Pluto (tholin maculae)
+        float age=fract(uSeed*9.73);           // 0 young/bright .. 1 old/dark
+        float mot=fbm(pf*2.4+SEED*3.7);
+        vec3 dirty=mix(vec3(0.32,0.28,0.24),stain,0.35);
+        alb=mix(alb, dirty*(0.70+0.50*mot), age*0.75*smoothstep(0.25,0.75,mot));
+        if(fract(uSeed*5.21)>0.55){            // tholin maculae belt (Pluto)
+          float mac=smoothstep(0.45,0.75,fbm(pf*1.9+SEED*6.3))
+                   *(1.0-smoothstep(0.35,0.75,abs(pf.y)));
+          alb=mix(alb, stain*0.85, mac*0.80);
+        }
+        float basinPal=0.0;                    // palimpsest mask (kills craters)
+        if(fract(uSeed*8.39)>0.45){            // one great multi-ring impact
+          // basin (Callisto's Valhalla). Real ones are RIDGE TRAINS: thin lit
+          // crests + shadowed flanks, broken into arcs, wobbling, spacing
+          // drifting outward, fading raggedly -- not a painted bullseye.
+          vec3 bd=normalize(vec3(fract(uSeed*13.1)-0.5,
+                                 fract(uSeed*17.7)-0.5,
+                                 fract(uSeed*23.3)-0.5)+vec3(0.001));
+          float ang=acos(clamp(dot(pf,bd),-1.0,1.0));
+          if(ang<0.60){
+            float wob=ang+(fbm(pf*6.0+SEED*21.1)-0.5)*0.05;   // rings wobble
+            float ph=sqrt(max(wob,0.0))*80.0;                 // spacing drifts
+            float crest=pow(max(cos(ph),0.0),6.0);            // thin crest
+            float flank=pow(max(cos(ph-1.5),0.0),6.0);        // shadowed side
+            float seg=smoothstep(0.30,0.60,fbm(pf*9.0+SEED*19.3)); // broken arcs
+            float fade=(1.0-smoothstep(0.08,0.55,ang))
+                      *(0.55+0.45*fbm(pf*3.0+SEED*17.9));     // ragged falloff
+            float m=seg*fade;
+            alb=mix(alb, iceT*1.10, crest*0.50*m);
+            alb*=1.0-flank*0.24*m;
+            basinPal=1.0-smoothstep(0.03,0.10,ang);           // bright center,
+            alb=mix(alb, iceT*1.12, basinPal*0.55);           // craters erased
+          }
+        }
         // lighting: relief from the WIDE smoothed gradient only -- the
-        // fractal's per-column grain must never show through deep snowpack
-        vec3 nf=normalize(n-(b1*east+b2*south)*3.5);
+        // fractal's per-column grain must never show through deep snowpack.
+        // Roughness follows the cratered province (smooth shields elsewhere)
+        vec3 nf=normalize(n-(b1*east+b2*south)*(1.8+2.4*provB));
         vec3 nn=mix(nf,n,seaM*0.9);
-        // craters survive on dead ice (Callisto) but air erodes them and
-        // convecting young sea ice buries them
-        float crat=(1.0-clamp(uDens*1.5,0.0,1.0))*(1.0-0.45*seaM)*(1.0-0.4*uWx);
+        // craters survive on dead ice (Callisto) but air erodes them,
+        // convecting young sea ice buries them, and resurfaced provinces
+        // wiped them entirely
+        float crat=(1.0-clamp(uDens*1.5,0.0,1.0))*(1.0-0.45*seaM)*(1.0-0.4*uWx)
+                  *(0.15+0.85*provB)*(1.0-basinPal*0.85);
         vec2 crf=vec2(0.0);
         if(crat>0.01) crf=craters3(pf,SEED,cos(uRot),sin(uRot),L)*crat;
         alb*=1.0+crf.y;
@@ -743,7 +796,7 @@ const globeFrag = `
         float fr=pow(1.0-max(dot(n,V),0.0),2.5);
         col=alb*(0.16+0.95*clamp(dif+crf.x*1.2,0.0,1.2));
         col+=vec3(0.95,0.98,1.00)*(sheen+glit);
-        col+=uIce2*fr*0.32;                    // fresnel rim in the compound's hue
+        col+=iceT2*fr*0.32;                    // fresnel rim in the compound's hue
       }
       #endif
       #ifdef S_MOLTEN
