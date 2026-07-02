@@ -79,7 +79,7 @@
   </div>
   <div class="col center">
     <div id="stage"></div>
-    <div class="hint" id="hint">drag = pan &nbsp; wheel = zoom galaxy&rarr;system&rarr;planet &nbsp; click a planet to survey (true size) &nbsp; click again for low orbit &nbsp; drag a globe to spin it &nbsp; (0,0 lower-left)</div>
+    <div class="hint" id="hint">drag = pan &nbsp; wheel = zoom galaxy&rarr;system&rarr;planet &nbsp; click a planet to survey (true size) &nbsp; click again for low orbit &nbsp; drag a globe to spin it &nbsp; E = encounters &nbsp; (0,0 lower-left)</div>
     <div class="badge" id="badge"></div>
     <div class="coord" id="coord"></div>
     <button class="backbtn show" id="back">&#8862; fit galaxy</button>
@@ -118,6 +118,40 @@ function sizeFor(pl){
 const GLOBE_R = 0.0175;              // a 1.0g planet's globe radius, MAP units (matches
                                      // the old dot growth R*0.035 = 0.0175*scale)
 const SURF_COL = {1:0xc9b98a,2:0x3a78e0,3:0xdfe8ff,4:0xff6a30,5:0xb07a4a};
+// alien races (ENCOUNTER instance species -> name, marker color); ids 4/5/
+// 18/19 identified from the original ENCTRS source (webarchive): 4=Mysterion,
+// 5=Nomad, 18=ENTERPRISE (yes, NCC-1701), 19=Derelict
+const RACE = {1:['Elowan',0x58c470], 2:['Gazurtoid',0xa070e0], 3:['Mechan',0x50d0d0],
+  4:['Mysterion',0xd8d8b0], 5:['Nomad',0x9aa0a8], 6:['Spemin',0x70a8e0],
+  7:['Thrynn',0xe8d050], 8:['Veloxi',0xf0a030], 9:['Uhlek',0xe04040],
+  10:['Veloxi drone',0xc08828], 11:['Minstrel',0xf090c0],
+  18:['Enterprise',0xffe080], 19:['Derelict',0xb0b8c8], 21:['Interstel',0x88f088]};
+let showEnc = true;                               // 'e' toggles encounter markers
+let showGrid = false;                             // 'g' toggles debug tile grid
+let spinOn = true;                                // space pauses globe rotation
+let egaView = false;                              // 'p' = raw EGA palette view
+window.addEventListener('keydown', ev=>{
+  if(ev.key==='e'||ev.key==='E') showEnc=!showEnc;
+  if(ev.key==='g'||ev.key==='G') showGrid=!showGrid;
+  if(ev.key==='p'||ev.key==='P') egaView=!egaView;
+  if(ev.key===' '){ spinOn=!spinOn; ev.preventDefault(); }
+});
+// homeworld: flagged in data, or a full-strength (255) fleet parked at a
+// specific planet -- catches Mechan's Heaven, whose flag is unset
+const encHome = e => (e[4]===1&&e[3]>8)||(e[3]>=255&&e[5]>0);
+// one marker per (x,y,race): the homeworld entry supersedes plain nests at
+// the same spot, and stacked nests collapse to a single diamond
+const encDraw = (()=>{
+  const m=new Map();
+  for(const e of DATA.enc){
+    const k=e[0]+','+e[1]+','+e[2];
+    const g=m.get(k);
+    if(!g) m.set(k,e.slice());
+    else if(encHome(e)&&!encHome(g)) m.set(k,e.slice());
+    else if(!encHome(g)) g[3]=Math.max(g[3],e[3]);
+  }
+  return [...m.values()];
+})();
 const hex = n => '#'+n.toString(16).padStart(6,'0');
 // ------------------------------------------------------------------ index data
 const systems = DATA.systems;
@@ -278,6 +312,8 @@ const globeFrag = `
   precision highp float;
   varying vec2 vP;
   uniform sampler2D uTex;                    // rgb = engine palette, a = height+128
+  uniform float uGrid;                       // debug: tile gridlines
+  uniform float uEGA;                        // debug: raw EGA palette view
   uniform float uRot,uLife,uSeed,uDens,uWx,uTime,uHyd,uGMass; // life density,
                                              // atmo density 0..1, weather 0..1,
                                              // seconds, has-sea, giant mass 0..1
@@ -290,6 +326,9 @@ const globeFrag = `
                                              // forest) keyed to atmo chemistry
   uniform vec3 uIce,uIce2;                   // frozen-phase hydro compound:
                                              // ice sheet + scour/deep accent
+  uniform vec2 uSites[16];                   // authored surface sites (uv),
+  uniform float uSiteK[16];                  // 0 ruin / 1 artifact,
+  uniform float uNSites;                     // count in use
   uniform float uSmog;                       // photochemical haze 0..1 (tholins)
   // PERSPECTIVE ray-traced sphere, matching the engine renderers: the original
   // FORTH (ORBIT-OV) runs a real 3D pipeline and the remake's planet shader
@@ -800,6 +839,12 @@ const globeFrag = `
       #endif
     }
     #endif
+    // ===== DEBUG: raw EGA palette view ('p') -- the untouched ToAlbedo
+    // texture with simple diffuse, no procedural materials/clouds/emissives
+    if(uEGA>0.5){
+      col=base*(0.30+0.70*max(dot(n,L),0.0));
+      emis=vec3(0.0); cloudsG=0.0;
+    }
     #ifndef S_CRYSTAL
     // ===== night side: the sun actually sets (crystal keeps its magic) =====
     col*=mix(0.07,1.0,smoothstep(-0.06,0.28,dot(n,L)));
@@ -820,6 +865,28 @@ const globeFrag = `
       col+=vec3(0.80,0.85,1.0)*act*env*blob*smoothstep(0.45,0.85,cloudsG)*storm*2.4;
     }
     #endif
+    // ===== DEBUG: contour-cell gridlines ('g' key). Red = single cells of
+    // the 2304x960 map, yellow = region boundaries (48x40-cell blocks) =====
+    if(uGrid>0.5){
+      vec2 fc=abs(fract(vec2(uv.x*2304.0, uv.y*960.0))-0.5);
+      vec2 fr=abs(fract(vec2(uv.x*48.0,   uv.y*24.0))-0.5);
+      col=mix(col,vec3(1.0,0.10,0.10),step(0.42,max(fc.x,fc.y))*0.55);
+      col=mix(col,vec3(1.0,1.00,0.20),step(0.485,max(fr.x,fr.y))*0.85);
+    }
+    // ===== authored ARTIFACT sites: magenta emissive beacons (ancient
+    // ruins get real pyramid geometry, drawn by the HUD layer instead)
+    if(uNSites>0.5){
+      for(int i=0;i<16;i++){
+        if(float(i)>=uNSites) break;
+        vec2 sp=uSites[i];
+        float du=(fract(uv.x-sp.x+0.5)-0.5)*6.2831853*cl;  // wrap-aware, in rad
+        float dv=(uv.y-sp.y)*3.14159265;
+        float d=length(vec2(du,dv));
+        float pulse=0.75+0.25*sin(uTime*3.0+float(i)*1.7);
+        col+=vec3(1.0,0.56,0.94)*(exp(-d*d*9000.0)*1.5
+                +exp(-pow((d-0.030)*250.0,2.0))*0.6)*pulse*uSiteK[i];
+      }
+    }
     gl_FragColor=vec4(col,1.0);
   }`;
 // per-COMPOUND appearance: [cloud deck rgb, atmospheric haze rgb] keyed by the
@@ -922,6 +989,29 @@ const ICE_DEF=[[0.88,0.93,0.99],[0.55,0.72,0.92]];
 // photochemical smog strength by ATMO compound: organics photolyze under UV
 // into tholin haze (Titan). Methane/HCN worst; ammonia + sulfur hazy too.
 const SMOG={3:0.35, 18:0.45, 20:0.70, 6:0.30, 17:0.35, 9:0.30, 8:0.20};
+// authored surface sites (fixed ruins + quest artifacts), grouped per system
+// for the map layer; the City of the Ancients is the >=10-ruin cluster
+const SITE_BY_SYS=(()=>{
+  const m=new Map();
+  for(const s of (DATA.sites||[])){
+    const k=s[0]+','+s[1];
+    let g=m.get(k);
+    if(!g){ g={x:s[0],y:s[1],ruins:0,recent:0,arts:new Set()}; m.set(k,g); }
+    if(s[3]===0) g.ruins++;
+    else if(s[3]===2) g.recent++;
+    else if(s[4]) g.arts.add(s[4]+' (P'+s[2]+')');
+  }
+  for(const g of m.values()){
+    g.city=g.ruins>=10;
+    const bits=[];
+    if(g.city) bits.push('★ CITY OF THE ANCIENTS');
+    else if(g.ruins) bits.push('ruins ×'+g.ruins);
+    if(g.recent) bits.push('log ruin'+(g.recent>1?'s ×'+g.recent:''));
+    bits.push(...g.arts);
+    g.label=bits.join(' · ');
+  }
+  return m;
+})();
 const globeGeom = new PIXI.Geometry().addAttribute('aPos',[-1,-1,1,-1,-1,1,1,1],2);
 globeGeom.addIndex([0,1,2,1,3,2]);
 let globeRot=0;                                  // shared spin angle (radians)
@@ -971,6 +1061,23 @@ function heightStats(seed){
   }
   return s;
 }
+// per-planet site beacon uniforms (uv positions in the globe texture space:
+// site coords are full-res contour pixels, 2304x960 with y from the south)
+const SITE_UNI=new Map();
+function siteFor(pl){
+  const k=pl ? pl.x+','+pl.y+','+pl.orbit : '';
+  let s=SITE_UNI.get(k);
+  if(!s){
+    const pos=new Float32Array(32), kind=new Float32Array(16); let n=0;
+    if(pl) for(const t of (DATA.sites||[])){
+      if(t[0]!==pl.x||t[1]!==pl.y||t[2]!==pl.orbit||n>=16) continue;
+      pos[n*2]=t[5]/2304; pos[n*2+1]=(959-t[6])/960;
+      kind[n]=t[3]===1?1:0; n++;   // beacons: artifacts only (ruins get meshes)
+    }
+    s={pos,kind,n}; SITE_UNI.set(k,s);
+  }
+  return s;
+}
 const globeProgs={};
 function globeShaderFor(key){
   let p=globeProgs[key];
@@ -978,9 +1085,11 @@ function globeShaderFor(key){
   return new PIXI.Shader(p,
     {uCenter:[0,0], uRadius:10, uRes:[1,1], uRot:0, uTex:PIXI.Texture.WHITE,
      uLife:0, uSeed:0, uDens:0, uWx:0, uTime:0, uHyd:0, uSmog:0, uGMass:0.5,
+     uGrid:0, uEGA:0,
      uHMean:0, uHSpan:0.5,
      uCloud:ATM_DEF[0], uHaze:ATM_DEF[1], uSea:SEA_DEF,
-     uVegLo:VEG_DEF[0], uVegHi:VEG_DEF[1], uIce:ICE_DEF[0], uIce2:ICE_DEF[1]});
+     uVegLo:VEG_DEF[0], uVegHi:VEG_DEF[1], uIce:ICE_DEF[0], uIce2:ICE_DEF[1],
+     uSites:new Float32Array(32), uSiteK:new Float32Array(16), uNSites:0});
 }
 function getGlobeMesh(i){
   while(globePool.length<=i){
@@ -1054,6 +1163,12 @@ function stepGlobeGen(){                          // one tile-row per frame (~11
   }
   cacheTex(g.seed, PIXI.Texture.fromBuffer(buf,W,H,
     {alphaMode:PIXI.ALPHA_MODES.NPM}), true);
+  if(pl){
+    // faithful SEED-OV mineral placement on the finished full-res heights
+    DEP_CACHE.set(g.seed, computeDeposits(pl.p, g.img));
+    OVERLAY_CACHE.delete(g.seed);
+    if(selPlanet && selPlanet.seed===g.seed) showPlanet(selPlanet);
+  }
   globeGen=null;
 }
 
@@ -1223,7 +1338,262 @@ function drawHUD(){
     }
     if(t<0.6) hitList.push({sx:c.x,sy:c.y,r:Math.max(9,rDraw),kind:'sys',ref:s});
   }
+  // ---- alien encounter nests: the game's pre-placed ENCOUNTER instances.
+  // Race-colored diamonds; HOMEWORLDS (home flag + planet parent) get a
+  // filled diamond and a starred label with the planet number. Labels fade
+  // in past half-galaxy zoom; homeworld labels always show. ----
+  if(showEnc){
+    const lbl=cam.scale>12;
+    for(const e of encDraw){
+      const p=proj(e[0],e[1]);
+      if(p.x<-12||p.x>W+12||p.y<-12||p.y>H+12) continue;
+      const rc=RACE[e[2]]||['race '+e[2],0x9aa0a8];
+      const home=encHome(e);
+      const r=Math.max(2.4,Math.min(6,cam.scale*1.1))*(home?1.6:1);
+      if(home){ hud.beginFill(rc[1],0.85); }
+      hud.lineStyle(1.4,rc[1],0.95);
+      hud.drawPolygon([p.x,p.y-r, p.x+r,p.y, p.x,p.y+r, p.x-r,p.y]);
+      hud.lineStyle(0);
+      if(home) hud.endFill();
+      if(lbl||home){
+        const txt=home ? `★ ${rc[0].toUpperCase()} HOME (P${e[5]})`
+          : rc[0]+(e[5]?` P${e[5]}`:'')+(e[3]>1&&e[3]<255?' ×'+e[3]:'');
+        const t=new PIXI.Text(txt,
+          {fontFamily:'Consolas,monospace',fontSize:home?11:10,fill:rc[1],
+           fontWeight:home?'bold':'normal'});
+        t.anchor.set(0.5,1); t.position.set(p.x,p.y-r-2); t.alpha=home?1:0.9;
+        hudTxt.addChild(t);
+      }
+    }
+  }
+  // ---- authored surface sites: ancient-ruin fields & quest artifacts ----
+  for(const g of SITE_BY_SYS.values()){
+    const p=proj(g.x,g.y);
+    if(p.x<-12||p.x>W+12||p.y<-12||p.y>H+12) continue;
+    const r=Math.max(2.6,Math.min(6,cam.scale*1.1));
+    hud.lineStyle(1.4,0xffd24a,0.95);
+    hud.drawRect(p.x-r,p.y-r,r*2,r*2);
+    hud.lineStyle(0);
+    if(cam.scale>12||g.city){
+      const t=new PIXI.Text(g.label,
+        {fontFamily:'Consolas,monospace',fontSize:g.city?11:10,fill:0xffd24a,
+         fontWeight:g.city?'bold':'normal'});
+      t.anchor.set(0.5,0); t.position.set(p.x,p.y+r+2); t.alpha=0.95;
+      hudTxt.addChild(t);
+    }
+  }
   syncGlobes(frameGlobes);
+  syncProps(frameGlobes);
+}
+// deterministic mineral/life overlay (SAME stream the 48x24 panel draws):
+// deposits on mountains, life at mid elevations, colors by element value.
+// Cached per planet; used by both the panel and the globe prop pass.
+const OVERLAY_CACHE=new Map();
+function overlayFor(pl){
+  let o=OVERLAY_CACHE.get(pl.seed);
+  if(o) return o;
+  o={deps:[],lifes:[],exact:false};
+  const surf=DATA.surfaces[pl.seed], a=pl.a;
+  if(surf&&a){
+    const H=b64(surf.h);
+    const rng=lcg(pl.seed);
+    const pm=a.min/255, plf=a.life/255;
+    for(let i=0;i<48*24;i++){
+      const hu=H[i];
+      if(a.min>0 && hu>191 && rng()<pm*0.8){
+        const roll=rng()*100;
+        const eid=roll<50?a.min1 : roll<75?a.min2 : roll<90?a.min3 : a.min1;
+        const ev=DATA.ev[eid]||0;
+        o.deps.push({i, c: ev>=84?0xff3df0 : ev>=64?0xffd000 :
+                           ev>=40?0x00d0ff : 0xc8c8c8});
+      } else if(a.life>0 && hu>160 && hu<192 && rng()<plf*0.35){
+        o.lifes.push(i);
+      }
+    }
+    // once the full-res surface exists, the REAL placement replaces the
+    // coarse approximation (panel dots = cells containing true deposits)
+    const real=DEP_CACHE.get(pl.seed);
+    if(real){
+      o.exact=true; o.deps=[]; o.total=real.length;
+      const seen=new Set();
+      for(const dp of real){
+        const i=Math.floor(dp.y/40)*48+Math.floor(dp.x/48);
+        if(!seen.has(i)){ seen.add(i); o.deps.push({i,c:dp.c}); }
+      }
+    }
+  }
+  OVERLAY_CACHE.set(pl.seed,o);
+  return o;
+}
+// ===================== surface prop models on the globes ====================
+// FULL meshes from the remake's own assets (61x61plane.glb: AncientRuin
+// 12.8k tris, RecentRuin, Mineral) rendered as real GPU geometry: a vertex
+// shader shares the globe's perspective camera (D radii out) and transforms
+// each prop into its site's tangent frame; depth-tested, smooth-shaded with
+// baked vertex normals, sun + night falloff matching the globe.
+const MODEL_L=(()=>{const m=Math.hypot(0.42,0.35,0.84);return[-0.42/m,-0.35/m,-0.84/m];})();
+const propVert=`
+  attribute vec3 aPos; attribute vec3 aNrm;
+  uniform vec2 uCenter,uRes; uniform float uRadius,uScale;
+  uniform vec3 uE,uN,uS,uP;
+  varying vec3 vN;
+  void main(){
+    vec3 w=uP+(uE*aPos.x+uN*aPos.y+uS*aPos.z)*uScale;
+    vN=uE*aNrm.x+uN*aNrm.y+uS*aNrm.z;
+    float s=1.0/sqrt(16.361111);                  /* D*D-1, D=4.1666667 */
+    vec2 scr=uCenter+(w.xy/w.z)/s*uRadius;
+    vec2 ndc=vec2(scr.x/uRes.x*2.0-1.0, 1.0-scr.y/uRes.y*2.0);
+    float zn=clamp((w.z-2.1666667)/4.0,0.0,1.0)*2.0-1.0;
+    gl_Position=vec4(ndc*w.z, zn*w.z, w.z);
+  }`;
+const propFrag=`
+  precision highp float;
+  varying vec3 vN;
+  uniform vec3 uTint; uniform float uNight;
+  void main(){
+    vec3 L=normalize(vec3(-0.42,-0.35,-0.84));
+    float lit=(0.30+0.80*abs(dot(normalize(vN),L)))*uNight;
+    gl_FragColor=vec4(uTint*lit,1.0);
+  }`;
+const propLayer=new PIXI.Container();
+app.stage.addChildAt(propLayer, app.stage.getChildIndex(hud)); // over globes
+const propGeoms={};
+function propGeomFor(kind){
+  let g=propGeoms[kind];
+  if(!g){
+    const m=DATA.models[kind];
+    g=new PIXI.Geometry().addAttribute('aPos',m.v,3).addAttribute('aNrm',m.n,3);
+    g.addIndex(m.f);
+    propGeoms[kind]=g;
+  }
+  return g;
+}
+const propPools={ancient:[],recent:[],mineral:[]};
+const propUsed ={ancient:0, recent:0, mineral:0};
+function getProp(kind){
+  const pool=propPools[kind], i=propUsed[kind]++;
+  while(pool.length<=i){
+    const sh=PIXI.Shader.from(propVert,propFrag,
+      {uCenter:[0,0],uRes:[1,1],uRadius:10,uScale:1,
+       uE:[1,0,0],uN:[0,1,0],uS:[0,0,1],uP:[0,0,4.1666667],
+       uTint:[1,1,1],uNight:1});
+    const ms=new PIXI.Mesh(propGeomFor(kind),sh);
+    const st=new PIXI.State();
+    st.depthTest=true; st.depthMask=true; st.culling=false; st.blend=false;
+    ms.state=st;
+    propLayer.addChild(ms); pool.push(ms);
+  }
+  return pool[i];
+}
+// place one prop at texture uv (u,v) on globe g; returns true if visible
+function placeProp(kind,g,u,v,angH,yaw,tint){
+  const D=4.1666667;
+  const lat=(0.5-v)*Math.PI, lv=(u-0.5)*2*Math.PI-globeRot;
+  const cl2=Math.cos(lat);
+  const n=[cl2*Math.sin(lv),-Math.sin(lat),-cl2*Math.cos(lv)];
+  if(n[2]>-0.30) return false;                    // beyond the limb
+  let e=[-n[2],0,n[0]];
+  const el=Math.hypot(e[0],e[1],e[2])||1; e=[e[0]/el,e[1]/el,e[2]/el];
+  const so=[e[1]*n[2]-e[2]*n[1], e[2]*n[0]-e[0]*n[2], e[0]*n[1]-e[1]*n[0]];
+  const cy=Math.cos(yaw), sy=Math.sin(yaw);
+  const L=MODEL_L;
+  const night=0.07+0.93*Math.min(1,Math.max(0,
+    ((n[0]*L[0]+n[1]*L[1]+n[2]*L[2])+0.06)/0.34));
+  const ms=getProp(kind);
+  ms.visible=true;
+  const un=ms.shader.uniforms;
+  un.uCenter[0]=g.px; un.uCenter[1]=g.py;
+  un.uRes[0]=sw(); un.uRes[1]=shh();
+  un.uRadius=g.r; un.uScale=angH;
+  un.uE=[e[0]*cy+so[0]*sy, e[1]*cy+so[1]*sy, e[2]*cy+so[2]*sy];
+  un.uS=[-e[0]*sy+so[0]*cy, -e[1]*sy+so[1]*cy, -e[2]*sy+so[2]*cy];
+  un.uN=n; un.uP=[n[0],n[1],D+n[2]];
+  un.uTint=tint; un.uNight=night;
+  return true;
+}
+// STRICT one-cell occupancy: a surface object lives in exactly one contour
+// cell of the 2304x960 map. One cell = 2*PI/2304 radians of longitude; each
+// model is scaled so its WIDEST footprint axis spans one cell (height keeps
+// the asset's aspect). No pixel inflation -- props simply don't render until
+// the zoom makes a cell at least a pixel wide.
+const CELL_RAD=2*Math.PI/2304;
+function propAng(kind){
+  const m=DATA.models[kind];
+  return CELL_RAD*m.h/Math.max(m.w,0.001);   // angular height for 1-cell base
+}
+function syncProps(list){
+  propUsed.ancient=propUsed.recent=propUsed.mineral=0;
+  for(const g of list){
+    const cellPx=CELL_RAD*g.r;
+    if(!g.pl || cellPx<1.0) continue;        // a cell isn't even a pixel yet
+    // authored sites: ancient ruins + pinned recent (log) ruins
+    for(const t of (DATA.sites||[])){
+      if(t[0]!==g.pl.x||t[1]!==g.pl.y||t[2]!==g.pl.orbit||t[3]===1) continue;
+      const u=t[5]/2304, v=(959-t[6])/960;
+      const yaw=(t[5]*7+t[6]*13)%6.283;
+      if(t[3]===0) placeProp('ancient',g,u,v,propAng('ancient'),yaw,[0.88,0.77,0.52]);
+      else         placeProp('recent', g,u,v,propAng('recent'), yaw,[0.66,0.62,0.58]);
+    }
+    // mineral deposits: the REAL SEED-OV placement, computed on the full-res
+    // heights once generation finishes (front hemisphere, capped per frame)
+    if(globeHi.has(g.seed)){
+      const deps=DEP_CACHE.get(g.seed)||[];
+      const sM=propAng('mineral');
+      let drawn=0;
+      for(const dp of deps){
+        if(drawn>=600) break;
+        const yaw=(dp.x*3+dp.y*7)%6.283;
+        if(placeProp('mineral',g,dp.x/2304,dp.y/960,sM,yaw,dp.t)) drawn++;
+      }
+    }
+  }
+  for(const kind in propPools){
+    const pool=propPools[kind];
+    for(let i=propUsed[kind];i<pool.length;i++) pool[i].visible=false;
+  }
+}
+// ================= faithful mineral placement (SEED-OV WF1C1) ===============
+// The game rolls deposits PER REGION at rove time: count = RRND(0, min/10),
+// positions rejection-sampled against the FULL-RES contour elevation with the
+// mountain gate (height > 63), element split 50/25/15/10 where the last 10%
+// is a random element (endurium-locked if mineral1 is endurium), quantity
+// RRND(10,100). Exact whole-planet placement doesn't exist in the game (it
+// depends on rove order), so we make it deterministic the same way the
+// fractal does: seed the LCG per region from the region coords + planet seed.
+const DEP_CACHE=new Map();
+function computeDeposits(p, img){
+  const a=p.a, out=[];
+  if(!a || a.min<=0) return out;
+  const cap=Math.floor(a.min/10);
+  if(cap<=0) return out;
+  let S=0;
+  const rr=(lo,hi)=>{ S=((Math.imul(S,0x7abd)&0xFFFF)+0x1b0f)&0xFFFF;
+                      return (Math.floor(S*(((hi-lo)&0xFFFF))/65536)+lo)&0xFFFF; };
+  for(let ry=0;ry<24;ry++) for(let rx=0;rx<48;rx++){
+    S=ry; const r1=rr(1,0xFFFF); S=rx; const r2=rr(1,0xFFFF);
+    S=(r1^r2^p.seed)&0xFFFF;                       // XYANCHOR-style region seed
+    const cnt=rr(0,cap+1);
+    for(let c=0;c<cnt;c++){
+      let px=-1, py=-1;
+      for(let t2=0;t2<8;t2++){                     // rejection vs mountain gate
+        const x=rx*48+rr(0,48), y=ry*40+rr(0,40);
+        if(((img[y*2304+x]<<24)>>24) > 63){ px=x; py=y; break; }
+      }
+      if(px<0) continue;
+      const roll=rr(0,100);
+      let eid = roll<50?a.min1 : roll<75?a.min2 : roll<90?a.min3 : 0;
+      if(!eid){                                    // 10%: surprise element
+        if(a.min1===6) eid=6;
+        else { do{ eid=rr(1,23); }while(eid===6); }
+      }
+      const qty=rr(10,100);
+      const ev=DATA.ev[eid]||0;
+      const cc= ev>=84?0xff3df0 : ev>=64?0xffd000 : ev>=40?0x00d0ff : 0xc8c8c8;
+      out.push({x:px, y:py, eid, qty, c:cc,
+                t:[((cc>>16)&255)/255,((cc>>8)&255)/255,(cc&255)/255]});
+    }
+  }
+  return out;
 }
 // place/update the globe meshes for this frame; hide the rest of the pool
 function syncGlobes(list){
@@ -1244,6 +1614,8 @@ function syncGlobes(list){
     m.shader.uniforms.uWx=a?Math.min(Math.max(a.activity,0),4)/4:0; // weather -> storms
     m.shader.uniforms.uSeed=(g.seed%997)/997;
     m.shader.uniforms.uTime=globeTime;
+    m.shader.uniforms.uGrid=showGrid?1:0;
+    m.shader.uniforms.uEGA=egaView?1:0;
     const at=(a&&ATM_TINT[a.atmo])||ATM_DEF;   // compound-driven sky & sea
     m.shader.uniforms.uCloud=at[0];
     m.shader.uniforms.uHaze=at[1];
@@ -1259,6 +1631,10 @@ function syncGlobes(list){
     // frozen-phase colors: hydro compound, else the frozen-out ATMOSPHERE
     const ic=(a&&(ICE_TINT[a.hydro]||ICE_TINT[a.atmo]))||ICE_DEF;
     m.shader.uniforms.uIce=ic[0]; m.shader.uniforms.uIce2=ic[1];
+    const st=siteFor(g.pl);                    // authored site beacons
+    m.shader.uniforms.uSites=st.pos;
+    m.shader.uniforms.uSiteK=st.kind;
+    m.shader.uniforms.uNSites=st.n;
   }
   for(let i=list.length;i<globePool.length;i++) globePool[i].visible=false;
 }
@@ -1403,7 +1779,7 @@ app.ticker.add(()=>{
   clampCam();                               // keep the camera legal (cover + bounds)
   // planet globes: slow auto-rotation + one fractal tile-row per frame while a
   // full-res surface is being generated.
-  globeRot += app.ticker.deltaMS*0.00010;
+  if(spinOn) globeRot += app.ticker.deltaMS*0.00010;
   globeTime = (globeTime + app.ticker.deltaMS*0.001) % 3600;
   stepGlobeGen();
   // starfield backdrop: uniforms in CSS px (the same units screenToMap uses --
@@ -1436,22 +1812,16 @@ function showPlanet(pl){
     // overlays (density-scaled, terrain-faithful): deposits only on mountains
     // (h>63 -> unsigned >191), life only on mid-elevation land (h in 32..64 ->
     // unsigned 160..192). Colored by element tier / green for life.
-    const rng=lcg(pl.seed);
     const tMin=document.getElementById('tMin').checked;
     const tLife=document.getElementById('tLife').checked;
     if(a){
-      const pm=a.min/255, pl_=a.life/255;
-      for(let i=0;i<48*24;i++){
-        const hu=H[i];                     // unsigned (val+128)
-        if(tMin && a.min>0 && hu>191 && rng()<pm*0.8){
-          const roll=rng()*100;
-          const eid = roll<50?a.min1 : roll<75?a.min2 : roll<90?a.min3 : a.min1;
-          const v=DATA.ev[eid]||0;
-          const c = v>=84?[255,61,240] : v>=64?[255,208,0] : v>=40?[0,208,255] : [200,200,200];
-          img.data[i*4]=c[0];img.data[i*4+1]=c[1];img.data[i*4+2]=c[2];placed.dep++;
-        } else if(tLife && a.life>0 && hu>160 && hu<192 && rng()<pl_*0.35){
-          img.data[i*4]=48;img.data[i*4+1]=255;img.data[i*4+2]=48;placed.life++;
-        }
+      const ov=overlayFor(pl);             // shared with the globe prop pass
+      if(tMin) for(const dp of ov.deps){
+        img.data[dp.i*4]=(dp.c>>16)&255; img.data[dp.i*4+1]=(dp.c>>8)&255;
+        img.data[dp.i*4+2]=dp.c&255; placed.dep++;
+      }
+      if(tLife) for(const i of ov.lifes){
+        img.data[i*4]=48; img.data[i*4+1]=255; img.data[i*4+2]=48; placed.life++;
       }
     }
     sctx.putImageData(img,0,0);
@@ -1459,6 +1829,13 @@ function showPlanet(pl){
     sctx.fillStyle='#111';sctx.fillRect(0,0,48,24);
     sctx.fillStyle='#e0725f';sctx.font='4px monospace';
     sctx.fillText('no map (Earth/hand-drawn)',3,13);
+  }
+  // authored fixed sites, in full-res contour pixels (2304x960, y from the
+  // south) -> 48x24 cells: ruins gold, artifacts magenta
+  for(const s of (DATA.sites||[])){
+    if(s[0]!==pl.x||s[1]!==pl.y||s[2]!==pl.orbit) continue;
+    sctx.fillStyle=s[3]===1?'#ff8ef0':(s[3]===2?'#ffa050':'#ffd24a');
+    sctx.fillRect(Math.floor(s[5]/48), 23-Math.floor(s[6]/40), 1, 1);
   }
   document.getElementById('placed').textContent =
     surf&&a ? `${placed.dep} deposits · ${placed.life} lifeforms` : '';
@@ -1513,6 +1890,17 @@ function showInfo(pl){
     h+=`<div><span class="k">types</span> ${DATA.ename[a.min1]||'?'} / ${DATA.ename[a.min2]||'?'} / ${DATA.ename[a.min3]||'?'}</div>`;
   } else {
     h+=`<div class="empty" style="margin-top:8px">no scanned attributes</div>`;
+  }
+  // authored fixed sites on THIS planet (ruins gold, artifacts named)
+  const psites=(DATA.sites||[]).filter(s=>s[0]===pl.x&&s[1]===pl.y&&s[2]===pl.orbit);
+  if(psites.length){
+    const ru=psites.filter(s=>s[3]===0).length;
+    const rec=psites.filter(s=>s[3]===2).length;
+    const an=[...new Set(psites.filter(s=>s[3]===1&&s[4]).map(s=>s[4]))];
+    h+=`<div><span class="k">sites</span> <span style="color:#ffd24a">`+
+       `${[ru?(ru>=10?'★ City of the Ancients ('+ru+' ruins)':ru+' ancient ruin'+(ru>1?'s':'')):'',
+           rec?rec+' log ruin'+(rec>1?'s':''):'',...an]
+         .filter(Boolean).join(' · ')}</span></div>`;
   }
   document.getElementById('info').innerHTML=h;
 }

@@ -14,7 +14,9 @@ Nebula radius = 29*species/24 map units (engine ?IN-NEB radius on the
 full-galaxy STARMAP scale). See build notes in the emitted file.
 """
 from __future__ import annotations
-import re, csv, json, struct, base64, pathlib
+import re, csv, json, struct, base64, pathlib, sys
+sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
+from instance_tree import ALL as ITREE   # python port of src/extract/instance.c
 
 ROOT = pathlib.Path(__file__).resolve().parents[2]
 SS   = (ROOT / "src/emul/starsystem.h").read_text()
@@ -59,7 +61,7 @@ for m in re.finditer(
     r" \.seed=0x([0-9a-f]+)", SS):
     x, y, orb = int(m.group(3)), int(m.group(4)), int(m.group(5))
     p = dict(species=int(m.group(2)), x=x, y=y, orbit=orb,
-             seed=int(m.group(6), 16))
+             seed=int(m.group(6), 16), io=int(m.group(1), 16))
     if (x, y) in systems: systems[(x, y)]["planets"][orb] = p
     planets_by_key[(x, y, orb)] = p
 
@@ -76,6 +78,109 @@ for r in csv.DictReader(open(csvp)):
 nebulae = []
 for r in csv.DictReader(open(ROOT / "tools/planet_extract/_nebulae.csv")):
     nebulae.append([int(r["x"]), int(r["y"]), int(r["radius"])])
+
+# ---------------------------------------------------------------- encounters
+# Pre-placed alien fleet nests (ENCOUNTER instances, hyperspace COLLIDE class
+# 61): [x, y, race, maxships, home, orbit]. home=1 + orbit = the race's actual
+# homeworld planet. The Interstel sentinel at 255,255 is off-map.
+encounters = []
+for r in csv.DictReader(open(ROOT / "tools/planet_extract/_encounters.csv")):
+    x, y = int(r["x"]), int(r["y"])
+    if x > 250 or y > 220: continue
+    encounters.append([x, y, int(r["species"]), int(r["maxships"]),
+                       int(r["home"]), int(r["orbit"])])
+
+# ---------------------------------------------------------------- fixed sites
+# Authored RUIN/ARTIFACT instances from the shipped instance tree (via the
+# instance_tree.py port of src/extract/instance.c), nested under planets with
+# fixed surface coordinates in FULL-RES CONTOUR PIXELS (2304x960, y counted
+# from the south -- calibrated against the Thrynn lore anchor "large ancient
+# ruin at 42S x 13W on system 154,62" = the ruin stored at (1058,257)).
+# Artifact names from the original ARTIFAX source (webarchive).
+ARTNAME = {(215,86,3):"Hypercube", (215,86,4):"Ring Device",
+    (234,20,4):"Black Egg", (238,189,6):"Black Egg", (180,124,3):"Rod Device",
+    (18,50,8):"Tesseract", (81,98,1):"Ellipsoid", (112,200,5):"Red Cylinder",
+    (68,66,1):"Shimmering Ball", (118,146,5):"Dodecahedron",
+    (143,115,5):"Black Egg", (56,144,3):"Crystal Pearl",
+    (20,198,3):"Crystal Cone", (132,165,1):"Crystal Orb"}
+io2p = {p["io"]: p for p in planets_by_key.values()}
+sites = []          # [x, y, orbit, kind(0 ruin/1 artifact), label, sx, sy]
+for n in ITREE:
+    if n.cls not in (0x29, 0x1c): continue           # RUIN / ARTIFACT
+    host = n.ancestor(0x20)                          # owning PLANET
+    if host is None or (n.x == 0x2020 and n.y == 0x2020): continue
+    p = io2p.get(host.addr)                          # join on instance address
+    if p is None: continue
+    key = (p["x"], p["y"], p["orbit"])
+    label = "" if n.cls == 0x29 else ARTNAME.get(key, "artifact #%d" % n.species)
+    sites.append([p["x"], p["y"], p["orbit"], 0 if n.cls == 0x29 else 1,
+                  label, n.x, n.y])
+
+# Planet-hosted MESSAGE instances with real surface coordinates are the
+# fixed "recent ruin" sites (SEED-OV moves authored messages into recent
+# ruins; the ones with coordinates are pinned). kind 2 in the sites list.
+for n in ITREE:
+    if n.cls != 0x1b: continue
+    host = n.ancestor(0x20)
+    if host is None: continue
+    if (n.x == 0 and n.y == 0) or (n.x == 0x2020 and n.y == 0x2020): continue
+    p = io2p.get(host.addr)
+    if p is None: continue
+    sites.append([p["x"], p["y"], p["orbit"], 2, "", n.x, n.y])
+
+# ---------------------------------------------------------------- 3D models
+# The remake's 61x61plane.glb carries AncientRuin / RecentRuin / Mineral
+# props. Extract their FULL meshes (no decimation), normalize (feet at y=0,
+# height 1), bake smooth vertex normals, and inline as attribute arrays for
+# the explorer's GPU prop pipeline.
+def load_glb_models():
+    import numpy as np
+    raw = (ROOT / "assets" / "61x61plane.glb").read_bytes()
+    o = 12; gj = None; bin_ = None
+    while o < len(raw):
+        cl, ct = struct.unpack_from("<I4s", raw, o); o += 8
+        if ct == b"JSON": gj = json.loads(raw[o:o+cl])
+        elif ct[:3] == b"BIN": bin_ = raw[o:o+cl]
+        o += cl
+    accs, bvs = gj["accessors"], gj["bufferViews"]
+    COMPT = {5123: "<u2", 5125: "<u4", 5126: "<f4"}
+    def acc(ai, ncomp):
+        a = accs[ai]; bv = bvs[a["bufferView"]]
+        off = bv.get("byteOffset", 0) + a.get("byteOffset", 0)
+        arr = np.frombuffer(bin_, dtype=COMPT[a["componentType"]],
+                            count=a["count"] * ncomp, offset=off)
+        return arr.reshape(a["count"], ncomp)
+    out = {}
+    for name, mi in (("ancient", 16), ("recent", 28), ("mineral", 8)):
+        prim = gj["meshes"][mi]["primitives"][0]
+        pos = acc(prim["attributes"]["POSITION"], 3).astype(np.float64)
+        tris = acc(prim["indices"], 1).ravel().astype(np.int64).reshape(-1, 3)
+        # drop orphan verts, then normalize
+        used = np.unique(tris)
+        remap = np.full(len(pos), -1, dtype=np.int64)
+        remap[used] = np.arange(len(used))
+        pos = pos[used]; tris = remap[tris]
+        lo = pos.min(0); hi = pos.max(0)
+        pos = pos - [(lo[0]+hi[0])/2, lo[1], (lo[2]+hi[2])/2]
+        pos = pos / ((hi[1] - lo[1]) or 1.0)         # height -> 1
+        # smooth vertex normals (area-weighted face accumulation)
+        nrm = np.zeros_like(pos)
+        fn = np.cross(pos[tris[:, 1]] - pos[tris[:, 0]],
+                      pos[tris[:, 2]] - pos[tris[:, 0]])
+        for k in range(3): np.add.at(nrm, tris[:, k], fn)
+        ln = np.linalg.norm(nrm, axis=1); ln[ln == 0] = 1
+        nrm /= ln[:, None]
+        out[name] = {"v": [round(float(x), 3) for x in pos.ravel()],
+                     "n": [round(float(x), 2) for x in nrm.ravel()],
+                     "f": [int(x) for x in tris.ravel()],
+                     # true dimensions in glb units = TERRAIN TILES: height
+                     # and the widest footprint axis (for one-cell fitting)
+                     "h": round(float(hi[1] - lo[1]), 3),
+                     "w": round(float(max(hi[0]-lo[0], hi[2]-lo[2])), 3)}
+        print(f"  model {name}: {len(pos)} verts, {len(tris)} tris, "
+              f"h={hi[1]-lo[1]:.2f} w={max(hi[0]-lo[0],hi[2]-lo[2]):.2f} tiles")
+    return out
+models = load_glb_models()
 
 # ---------------------------------------------------------------- palette
 colortable = [0x000000,0x0000AA,0x00AA00,0x00AAAA,0xAA0000,0xAA00AA,0xAA5500,
@@ -152,6 +257,9 @@ DATA = {
         for s in systems.values()
     ],
     "nebulae": nebulae,
+    "enc": encounters,
+    "sites": sites,
+    "models": models,
     "surfaces": surfaces,
 }
 

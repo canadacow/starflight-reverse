@@ -167,6 +167,96 @@ static void DumpNebulae(const char* path)
     HB("DONE nebulae: %d -> %s", count, path);
 }
 
+// Dump every ENCOUNTER instance (class 0x3d = the hyperspace COLLIDE class 61
+// that calls >ENCOUNTER): pre-placed alien fleet nests. Coordinates read the
+// same INST-X/INST-Y bytes as nebulae; species = race id (1 Elowan, 2
+// Gazurtoid, 3 Mechan, 6 Spemin, 7 Thrynn, 8 Veloxi, 9 Uhlek, 10 Veloxi
+// drone, 11 Minstrel); MAX#SHIPS and ?HOME-PLANET from the HYPER-OV IFields.
+static void DumpEncounters(const char* path)
+{
+    // The instance table is a tree: .off = first child, .sib/.prev = sibling
+    // links. An encounter nested under a PLANET is a race presence AT that
+    // planet (homeworld orbits!); under a STARSYSTEM, an in-system fleet;
+    // otherwise it's a deep-space nest. Resolve each encounter's parent by
+    // walking .prev back to some node that is another instance's first child.
+    std::unordered_map<int,int> firstChildOf;   // first-child offset -> parent
+    for (const auto& kv : instances)
+        if (kv.second.off && instances.count(kv.second.off))
+            firstChildOf[kv.second.off] = kv.second.instanceoffset;
+    auto parentOf = [&](int node) -> int {
+        for (int guard = 0; guard < 100000; ++guard) {
+            auto fc = firstChildOf.find(node);
+            if (fc != firstChildOf.end()) return fc->second;
+            auto it = instances.find(node);
+            if (it == instances.end() || it->second.prev == node) return 0;
+            node = it->second.prev;
+        }
+        return 0;
+    };
+
+    FILE* f = fopen(path, "w");
+    // second pass target: authored RUIN instances (fixed surface sites)
+    FILE* fr = fopen("tools/planet_extract/_ruins.csv", "w");
+    fprintf(fr, "species,ix,iy,px,py,orbit\n");
+    for (const auto& kv : instances)
+    {
+        const INSTANCEENTRY& e = kv.second;
+        if (e.classType != SF_INSTANCE_RUIN) continue;
+        ForthPushCurrent((uint32_t)e.instanceoffset);
+        int ix = (short)Read16(0x63ef + 0xd);   // fixed SURFACE coords
+        int iy = (short)Read16(0x63ef + 0xf);
+        ForthPopCurrent();
+        int px = -1, py = -1, orbit = 0;
+        for (int p = parentOf(e.instanceoffset); p; ) {
+            auto it = instances.find(p);
+            if (it == instances.end()) break;
+            if (it->second.classType == SF_INSTANCE_PLANET) {
+                auto pl = planets.find(p);
+                if (pl != planets.end()) {
+                    px = pl->second.x / 8; py = pl->second.y / 8;
+                    orbit = pl->second.orbit;
+                }
+                break;
+            }
+            p = parentOf(p);
+        }
+        fprintf(fr, "%d,%d,%d,%d,%d,%d\n", e.species, ix, iy, px, py, orbit);
+    }
+    fclose(fr);
+    fprintf(f, "x,y,species,maxships,home,parentclass,orbit\n");
+    int count = 0;
+    for (const auto& kv : instances)
+    {
+        const INSTANCEENTRY& e = kv.second;
+        if (e.classType != SF_INSTANCE_ENCOUNTER) continue;
+        ForthPushCurrent((uint32_t)e.instanceoffset);
+        int x    = (short)Read16(0x63ef + 0xd);
+        int y    = (short)Read16(0x63ef + 0xf);
+        int maxs = Read8(0x63ef + 0x13);   // MAX#SHIPS  (HYPER-OV +0x13)
+        int home = Read8(0x63ef + 0x0b);   // ?HOME-PLANET (HYPER-OV +0x0b)
+        ForthPopCurrent();
+        // climb to the nearest PLANET or STARSYSTEM ancestor
+        int pclass = 0, orbit = 0;
+        for (int p = parentOf(e.instanceoffset); p; p = parentOf(p)) {
+            auto it = instances.find(p);
+            if (it == instances.end()) break;
+            int c = it->second.classType;
+            if (c == SF_INSTANCE_PLANET) {
+                pclass = c;
+                auto pl = planets.find(p);
+                if (pl != planets.end()) orbit = pl->second.orbit;
+                break;
+            }
+            if (c == SF_INSTANCE_STARSYSTEM) { pclass = c; break; }
+        }
+        fprintf(f, "%d,%d,%d,%d,%d,%d,%d\n",
+                x / 8, y / 8, e.species, maxs, home, pclass, orbit);
+        ++count;
+    }
+    fflush(f); fclose(f);
+    HB("DONE encounters: %d -> %s", count, path);
+}
+
 // Cold-boot the FORTH (also used to recover after a planet errors out).
 static void Boot()
 {
@@ -290,6 +380,12 @@ int main(int argc, char** argv)
         }
         fclose(f);
         printf("wrote tools/planet_extract/_globe_mesh.txt\n");
+        return 0;
+    }
+
+    // Encounter mode: dump alien fleet nests (position/race/ships), then exit.
+    if (argc > 1 && strcmp(argv[1], "encounters") == 0) {
+        DumpEncounters("tools/planet_extract/_encounters.csv");
         return 0;
     }
 
