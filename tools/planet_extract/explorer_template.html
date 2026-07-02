@@ -250,9 +250,12 @@ const hud   = new PIXI.Graphics(); app.stage.addChild(hud);   // redrawn each fr
 const hudTxt= new PIXI.Container(); app.stage.addChild(hudTxt);// Pn / labels
 
 // ============================ planet globes ==================================
-// Zoomed onto a planet, its dot becomes a rotating 3D globe textured with the
-// REAL full-res (2304x960) fractal surface, generated in-browser by the
-// byte-exact SFFract port and colorized with the engine palette (ToAlbedo).
+// Zoomed onto a planet, its dot becomes a rotating 3D globe. The REAL full-res
+// (2304x960) fractal surface (byte-exact SFFract port) rides in the texture:
+// rgb = engine ToAlbedo palette color, alpha = signed height+128. The fragment
+// shader ray-traces the sphere and shades it with a PROCEDURAL material per
+// game surftype (0 crystal / 1 gas / 2 liquid / 3 frozen / 4 molten / 5 rock,
+// life-bearing variants), bump-lit from the real heightmap gradient.
 const globeVert = `
   attribute vec2 aPos;
   varying vec2 vP;
@@ -265,13 +268,48 @@ const globeVert = `
 const globeFrag = `
   precision highp float;
   varying vec2 vP;
-  uniform sampler2D uTex; uniform float uRot;
+  uniform sampler2D uTex;                    // rgb = engine palette, a = height+128
+  uniform float uRot,uSurf,uLife,uSeed;
   // PERSPECTIVE ray-traced sphere, matching the engine renderers: the original
   // FORTH (ORBIT-OV) runs a real 3D pipeline and the remake's planet shader
   // puts the camera ~4.17 radii out (dist 1.0, radius 0.24). At that distance
   // you see ~152 degrees of the surface with natural limb foreshortening --
   // orthographic 180-degree sampling crushed the edges (the projection bug).
   #define D 4.1666667
+  #define PI 3.14159265359
+  // ------- noise toolkit (evaluated on the planet-fixed unit sphere, so all
+  // procedural detail is deterministic per planet and rotates with the map) --
+  float hash1(vec3 p){
+    p=fract(p*0.3183099+vec3(0.11,0.17,0.13)); p*=17.0;
+    return fract(p.x*p.y*p.z*(p.x+p.y+p.z));
+  }
+  float vnoise(vec3 p){
+    vec3 i=floor(p), f=fract(p); vec3 u=f*f*(3.0-2.0*f);
+    return mix(mix(mix(hash1(i),            hash1(i+vec3(1,0,0)),u.x),
+                   mix(hash1(i+vec3(0,1,0)),hash1(i+vec3(1,1,0)),u.x),u.y),
+               mix(mix(hash1(i+vec3(0,0,1)),hash1(i+vec3(1,0,1)),u.x),
+                   mix(hash1(i+vec3(0,1,1)),hash1(i+vec3(1,1,1)),u.x),u.y),u.z);
+  }
+  // rotate the domain each octave (iq's matrix) so octaves don't share axes
+  // and the lattice repetition stops reading as a pattern
+  const mat3 ROT=mat3(0.00,0.80,0.60, -0.80,0.36,-0.48, -0.60,-0.48,0.64);
+  float fbm(vec3 p){
+    float s=0.0,a=0.5;
+    for(int i=0;i<5;i++){ s+=a*vnoise(p); p=ROT*p*2.03+vec3(13.7,7.1,5.3); a*=0.5; }
+    return s;
+  }
+  // 3D Voronoi: x=F1 (distance to nearest feature), y=F2-F1 (cell edge metric)
+  vec2 voro(vec3 p, out vec3 id){
+    vec3 ip=floor(p), fp=fract(p);
+    float f1=8.0,f2=8.0; id=vec3(0.0);
+    for(int x=-1;x<=1;x++) for(int y=-1;y<=1;y++) for(int z=-1;z<=1;z++){
+      vec3 g=vec3(float(x),float(y),float(z));
+      vec3 c=g+vec3(hash1(ip+g+0.13),hash1(ip+g+7.7),hash1(ip+g+3.9));
+      float d=dot(c-fp,c-fp);
+      if(d<f1){ f2=f1; f1=d; id=ip+g; } else if(d<f2){ f2=d; }
+    }
+    return vec2(sqrt(f1), sqrt(f2)-sqrt(f1));
+  }
   void main(){
     float r2=dot(vP,vP);
     if(r2>1.0) discard;
@@ -283,13 +321,149 @@ const globeFrag = `
     float disc=b*b-(D*D-1.0);
     if(disc<0.0) discard;                          // numeric edge guard
     float t=b-sqrt(disc);
-    vec3 n=vec3(t*rd.x, t*rd.y, t*rd.z-D);         // unit normal at hit
+    vec3 n=normalize(vec3(t*rd.x, t*rd.y, t*rd.z-D)); // unit normal at hit
     float lat=asin(clamp(-n.y,-1.0,1.0));          // screen y down -> +lat up
     float lon=atan(n.x,-n.z)+uRot;
-    vec2 uv=vec2(fract(lon/6.28318530718+0.5), clamp(0.5-lat/3.14159265,0.0,1.0));
-    vec3 c=texture2D(uTex,uv).rgb;
-    float l=clamp(dot(n,normalize(vec3(-0.42,-0.35,-0.84))),0.0,1.0);
-    gl_FragColor=vec4(c*(0.30+0.70*l),1.0);
+    vec2 uv=vec2(fract(lon/(2.0*PI)+0.5), clamp(0.5-lat/PI,0.0,1.0));
+    // planet-fixed surface point + per-planet noise offset
+    float cl=cos(lat);
+    vec3 pf=vec3(cl*sin(lon), -sin(lat), -cl*cos(lon));
+    vec3 SEED=vec3(uSeed*37.0,uSeed*17.0,uSeed*23.0);
+    vec4 tx=texture2D(uTex,uv);
+    float h=tx.a*2.0-1.0;                          // signed height, -1..1
+    vec3 base=tx.rgb;                              // authentic contour palette
+    // relief: bump the shading normal with the real heightmap gradient
+    float hx=texture2D(uTex,uv+vec2(0.004,0.0)).a - texture2D(uTex,uv-vec2(0.004,0.0)).a;
+    float hy=texture2D(uTex,uv+vec2(0.0,0.008)).a - texture2D(uTex,uv-vec2(0.0,0.008)).a;
+    vec3 east=normalize(cross(n,vec3(0.0,1.0,0.0))+vec3(1e-4,0.0,0.0));
+    vec3 south=normalize(cross(east,n));
+    vec3 L=normalize(vec3(-0.42,-0.35,-0.84));
+    vec3 V=-rd;
+    vec3 col;
+    if(uSurf<0.5){ // ================= CRYSTAL PLANET =========================
+      // Voronoi shards with per-cell facet normals, purple depth-attenuated
+      // translucency (cheap SSS), parallaxed interior veins, glint sparkle.
+      vec3 id; vec2 F=voro(pf*6.0+SEED,id);
+      float fh=hash1(id+2.7);                      // per-shard tone
+      vec3 fn=normalize(n+(vec3(hash1(id+1.1),hash1(id+4.2),hash1(id+6.3))-0.5)*0.9);
+      float edge=smoothstep(0.16,0.02,F.y);        // fused seams between shards
+      vec3 alb=mix(vec3(0.16,0.05,0.30),vec3(0.42,0.16,0.70),fh);
+      alb*=0.75+0.5*fbm(pf*14.0+SEED);
+      float diff=max(dot(fn,L),0.0);
+      float spec=pow(max(dot(reflect(-L,fn),V),0.0),36.0);
+      float vein=fbm(pf*9.0+V*0.35+SEED);          // sampled along the view ray
+      vec3 glow=vec3(0.55,0.20,0.95)*smoothstep(0.52,0.80,vein)*0.8;
+      float thick=0.35+0.65*fbm(pf*4.0+SEED*1.7)+0.5*max(h,0.0);
+      vec3 lt=normalize(L+fn*0.4);
+      float sss=pow(clamp(dot(V,-lt),0.0,1.0),3.0)*exp(-2.2*thick);
+      float rim=pow(1.0-max(dot(n,V),0.0),2.5);
+      col=alb*(0.22+0.75*diff)+glow*(0.35+0.65*diff)
+         +vec3(0.80,0.35,1.00)*(sss*1.6+rim*0.35)
+         +vec3(0.9,0.7,1.0)*spec*(0.5+0.8*step(0.55,fh));
+      col=mix(col,vec3(0.30,0.10,0.50),edge*0.6);
+    } else if(uSurf<1.5){ // ============ GAS GIANT ============================
+      // latitude bands pulled from the planet's real palette column, domain-
+      // warped by two fbm octave stacks -> jovian flow. No terrain, soft limb.
+      float w1=fbm(pf*vec3(1.5,5.0,1.5)+SEED);
+      float w2=fbm(pf*vec3(4.0,14.0,4.0)+SEED*2.0);
+      float y=clamp(uv.y+(w1-0.5)*0.16+(w2-0.5)*0.05,0.02,0.98);
+      vec3 band=texture2D(uTex,vec2(fract(uSeed*3.7),y)).rgb;
+      band*=0.82+0.5*w2;
+      float diff=max(dot(n,L),0.0);
+      float rim=pow(1.0-max(dot(n,V),0.0),2.0);
+      col=band*(0.30+0.80*diff)+band*rim*0.35;
+    } else { // ======================== solid worlds ==========================
+      vec3 ns=normalize(n-(hx*east+hy*south)*7.0);
+      float diff=max(dot(ns,L),0.0);
+      float spec=pow(max(dot(reflect(-L,ns),V),0.0),64.0);
+      float det=fbm(pf*26.0+SEED);
+      if(uSurf<2.5){ // ----- LIQUID: flat wavy ocean, glint, foam, biomes ----
+        if(h<0.0){
+          float d=clamp(-h*3.5,0.0,1.0);
+          // water is FLAT (no terrain bump) with a static chop+swell wave
+          // normal field for the glint to break up on
+          float wx=(vnoise(pf*140.0+SEED)-0.5)+(vnoise(pf*46.0+SEED*2.0)-0.5)*0.6;
+          float wy=(vnoise(pf*140.0+SEED*1.7)-0.5)+(vnoise(pf*46.0+SEED*2.3)-0.5)*0.6;
+          vec3 nw=normalize(n+(east*wx+south*wy)*0.10);
+          vec3 wat=mix(base*1.05+vec3(0.02,0.05,0.05), base*0.22, d); // shallow->deep
+          float fres=pow(1.0-max(dot(nw,V),0.0),5.0);
+          float g =pow(max(dot(reflect(-L,nw),V),0.0),140.0);  // sharp sun glint
+          float g2=pow(max(dot(reflect(-L,nw),V),0.0),18.0);   // broad sheen
+          col=wat*(0.25+0.75*max(dot(nw,L),0.0));
+          col=mix(col,vec3(0.35,0.45,0.60),fres*0.35);         // grazing sky mirror
+          col+=vec3(1.0,0.98,0.90)*g*1.2+vec3(0.5,0.6,0.7)*g2*0.25;
+          float foam=(1.0-smoothstep(0.0,0.035,-h))
+                    *smoothstep(0.35,0.75,fbm(pf*60.0+SEED));  // breaking coastline
+          col+=vec3(0.9)*foam*0.7;
+        } else {
+          vec3 alb=base*(0.75+0.5*det);
+          alb=mix(vec3(0.72,0.66,0.50)*(0.8+0.4*det),alb,smoothstep(0.0,0.04,h));
+          if(uLife>0.5){
+            float veg=smoothstep(0.01,0.10,h)*(1.0-smoothstep(0.30,0.55,h))
+                     *smoothstep(0.30,0.62,fbm(pf*9.0+SEED*1.3));
+            alb=mix(alb,vec3(0.10,0.30,0.11)*(0.7+0.6*fbm(pf*40.0+SEED)),veg*0.75);
+          }
+          col=alb*(0.28+0.80*diff)+vec3(spec*0.06);
+        }
+      } else if(uSurf<3.5){ // ----- FROZEN: pack ice, cracks, snow, fresnel ---
+        vec3 id; vec2 F=voro(pf*13.0+SEED,id);
+        if(h<0.0){
+          float crack=smoothstep(0.10,0.015,F.y);
+          vec3 ice=mix(vec3(0.78,0.86,0.95),base,0.35)*(0.85+0.25*det);
+          ice=mix(ice,vec3(0.30,0.50,0.78),crack*0.7);
+          float g=pow(max(dot(reflect(-L,ns),V),0.0),48.0);
+          float fr=pow(1.0-max(dot(n,V),0.0),2.0);
+          col=ice*(0.32+0.75*diff)+vec3(0.9,0.95,1.0)*g*0.5+vec3(0.25,0.45,0.75)*fr*0.35;
+        } else {
+          float sn=smoothstep(0.10,0.35,h+0.25*det-length(vec2(hx,hy))*1.2);
+          vec3 alb=mix(base*(0.65+0.5*det),vec3(0.88,0.92,0.97),sn);
+          col=alb*(0.28+0.80*diff)+vec3(spec*0.20*sn);
+        }
+      } else if(uSurf<4.5){ // ----- MOLTEN: Io-style lava world, fully
+        // procedural (no palette). Seas = incandescent blackbody lava with
+        // crusted plates whose seams glow; land = near-black basalt shield
+        // with fissure networks/vents fading out at altitude; hot haze rim.
+        float depth=clamp(-h*3.0,0.0,1.0);
+        vec3 warp=vec3(fbm(pf*4.0+SEED),fbm(pf*4.0+SEED*1.31),fbm(pf*4.0+SEED*1.77));
+        if(h<0.0){
+          float lines=fbm(pf*11.0+warp*1.8+SEED);        // flow striations
+          float heat=clamp(0.45+depth*0.75+(lines-0.5)*0.55,0.0,1.35);
+          vec3 lava=vec3(1.0,0.08,0.0)*clamp(heat,0.0,1.0);
+          lava=mix(lava,vec3(1.0,0.50,0.04),smoothstep(0.45,0.95,heat));
+          lava+=vec3(1.0,0.85,0.55)*smoothstep(0.98,1.30,heat);
+          vec3 id; vec2 F=voro(pf*8.0+warp*0.6+SEED,id);
+          float plate=smoothstep(0.04,0.11,F.y)          // dark rafts, glowing seams
+              *(1.0-smoothstep(0.25,0.75,depth+(lines-0.5)*0.4)); // shallow only
+          vec3 crust=vec3(0.07,0.045,0.04)*(0.8+0.5*hash1(id+3.3));
+          crust*=0.3+0.7*max(dot(n,L),0.0);
+          crust+=vec3(0.40,0.05,0.0)*(1.0-depth)*0.25;   // dull heat through crust
+          col=mix(lava,crust,plate*0.92);
+        } else {
+          float elev=clamp(h*2.2,0.0,1.0);
+          vec3 bas=mix(vec3(0.050,0.035,0.030),vec3(0.28,0.24,0.22),elev);
+          bas*=0.7+0.45*fbm(pf*18.0+SEED);
+          vec3 id; vec2 F=voro(pf*16.0+warp*0.8+SEED*3.0,id);
+          float fis=1.0-smoothstep(0.0,0.045,F.y);       // fissure veins
+          float vent=smoothstep(0.72,0.92,fbm(pf*5.0+SEED*4.2));
+          float hot=(fis*(0.25+0.75*vent)+vent*0.25)*(1.0-elev*0.85);
+          hot+=(1.0-smoothstep(0.0,0.05,h))*0.5;         // glowing shoreline
+          vec3 glow=mix(vec3(0.7,0.08,0.0),vec3(1.0,0.55,0.10),clamp(hot,0.0,1.0));
+          col=bas*(0.22+0.85*diff)+glow*hot;
+        }
+        col+=vec3(0.55,0.10,0.01)*pow(1.0-max(dot(n,V),0.0),3.0)*0.5;
+      } else { // ----- ROCK (and unknown): strata, regolith, optional life ----
+        float strata=0.88+0.24*vnoise(vec3(h*22.0,pf.y*3.0,uSeed*29.0));
+        vec3 alb=base*(0.72+0.55*det)*strata;
+        if(h<0.0) alb=base*(0.55+0.35*det);          // dry lowland basins
+        if(uLife>0.5){
+          float veg=smoothstep(-0.02,0.08,h)*(1.0-smoothstep(0.28,0.50,h))
+                   *smoothstep(0.32,0.60,fbm(pf*8.0+SEED*1.9));
+          alb=mix(alb,vec3(0.12,0.30,0.10)*(0.7+0.6*fbm(pf*44.0+SEED)),veg*0.7);
+        }
+        col=alb*(0.28+0.80*diff)+vec3(spec*0.05);
+      }
+    }
+    gl_FragColor=vec4(col,1.0);
   }`;
 const globeGeom = new PIXI.Geometry().addAttribute('aPos',[-1,-1,1,-1,-1,1,1,1],2);
 globeGeom.addIndex([0,1,2,1,3,2]);
@@ -299,7 +473,8 @@ const globePool=[];                              // reusable meshes
 function getGlobeMesh(i){
   while(globePool.length<=i){
     const sh=PIXI.Shader.from(globeVert, globeFrag,
-      {uCenter:[0,0], uRadius:10, uRes:[1,1], uRot:0, uTex:PIXI.Texture.WHITE});
+      {uCenter:[0,0], uRadius:10, uRes:[1,1], uRot:0, uTex:PIXI.Texture.WHITE,
+       uSurf:5, uLife:0, uSeed:0});
     const m=new PIXI.Mesh(globeGeom, sh);
     globeLayer.addChild(m); globePool.push(m);
   }
@@ -332,18 +507,17 @@ function requestGlobe(seed){
   const surf=DATA.surfaces[seed];
   if(!surf) return;
   if(!globeTex.has(seed)){
-    // instant placeholder: the validated 48x24 surface, chunky NEAREST look
-    const rgb=b64(surf.rgb);
-    const cv=document.createElement('canvas'); cv.width=48; cv.height=24;
-    const cx=cv.getContext('2d'); const id=cx.createImageData(48,24);
+    // instant placeholder: the validated 48x24 surface. rgb = palette color,
+    // alpha = height+128 (the shader's terrain channel). fromBuffer + NPM so
+    // the alpha channel is NOT premultiplied into the colors.
+    const rgb=b64(surf.rgb), hh=b64(surf.h);
+    const buf=new Uint8Array(48*24*4);
     for(let i=0;i<48*24;i++){
-      id.data[i*4]=rgb[i*3]; id.data[i*4+1]=rgb[i*3+1];
-      id.data[i*4+2]=rgb[i*3+2]; id.data[i*4+3]=255;
+      buf[i*4]=rgb[i*3]; buf[i*4+1]=rgb[i*3+1];
+      buf[i*4+2]=rgb[i*3+2]; buf[i*4+3]=hh[i];
     }
-    cx.putImageData(id,0,0);
-    const tex=PIXI.Texture.from(cv);
-    tex.baseTexture.scaleMode=PIXI.SCALE_MODES.NEAREST;
-    cacheTex(seed, tex, false);
+    cacheTex(seed, PIXI.Texture.fromBuffer(buf,48,24,
+      {alphaMode:PIXI.ALPHA_MODES.NPM}), false);
   }
   // refine to the real full-res fractal surface in the background
   if(!globeGen) globeGen={seed, native:nativeOf(seed),
@@ -361,16 +535,15 @@ function stepGlobeGen(){                          // one tile-row per frame (~11
   const pal=DATA.palettes[pl?pl.p.species:0]||DATA.palettes[Object.keys(DATA.palettes)[0]];
   const ct=DATA.colortable;
   const W=SFFract.PLANET_W, H=SFFract.PLANET_H;
-  const cv=document.createElement('canvas'); cv.width=W; cv.height=H;
-  const cx=cv.getContext('2d'); const id=cx.createImageData(W,H);
+  const buf=new Uint8Array(W*H*4);               // rgb = palette, a = height+128
   for(let i=0;i<W*H;i++){
     const v=(g.img[i]<<24)>>24;                  // int8 height
     const rgb=ct[pal[v<0?0:((v>>1)&0x38)]&0xF];
-    id.data[i*4]=(rgb>>16)&0xFF; id.data[i*4+1]=(rgb>>8)&0xFF;
-    id.data[i*4+2]=rgb&0xFF; id.data[i*4+3]=255;
+    buf[i*4]=(rgb>>16)&0xFF; buf[i*4+1]=(rgb>>8)&0xFF;
+    buf[i*4+2]=rgb&0xFF; buf[i*4+3]=v+128;
   }
-  cx.putImageData(id,0,0);
-  cacheTex(g.seed, PIXI.Texture.from(cv), true);
+  cacheTex(g.seed, PIXI.Texture.fromBuffer(buf,W,H,
+    {alphaMode:PIXI.ALPHA_MODES.NPM}), true);
   globeGen=null;
 }
 
@@ -551,6 +724,10 @@ function syncGlobes(list){
     m.shader.uniforms.uRes[0]=sw(); m.shader.uniforms.uRes[1]=shh();
     m.shader.uniforms.uRot=globeRot;
     m.shader.uniforms.uTex=globeTex.get(g.seed);
+    const a=g.pl&&g.pl.a;                    // procedural material selectors
+    m.shader.uniforms.uSurf=a?a.surftype:5;
+    m.shader.uniforms.uLife=(a&&a.life>0)?1:0;
+    m.shader.uniforms.uSeed=(g.seed%997)/997;
   }
   for(let i=list.length;i<globePool.length;i++) globePool[i].visible=false;
 }
